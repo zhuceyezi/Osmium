@@ -6,6 +6,7 @@
 #include <QAction>
 #include <QCheckBox>
 #include <QClipboard>
+#include <QCloseEvent>
 #include <QComboBox>
 #include <QCommandLineParser>
 #include <QIcon>
@@ -18,6 +19,7 @@
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QScreen>
+#include <QSessionManager>
 #include <QSettings>
 #include <QTimer>
 
@@ -25,6 +27,7 @@
 #include <unistd.h>
 
 #include "ControllerView.h"
+#include "DesktopIntegration.h"
 #include "DesktopShell.h"
 #include "EmailLoginDialog.h"
 #include "MediaSession.h"
@@ -75,8 +78,8 @@ QString newAccessCode()
 class OsmiumWindow final : public DesktopShell
 {
 public:
-    explicit OsmiumWindow(const QUrl& endpoint, bool openAccount = false)
-        : DesktopShell(endpoint), signal_(endpoint), portal_(this)
+    explicit OsmiumWindow(const QUrl& endpoint, DesktopIntegration& desktop, bool openAccount = false)
+        : DesktopShell(endpoint), desktop_(desktop), signal_(endpoint), portal_(this)
     {
         QSettings settings;
         allowInput_->setChecked(settings.value(QStringLiteral("ui/allowInput"), true).toBool());
@@ -88,6 +91,15 @@ public:
 
         timeout_.setSingleShot(true);
         bridgeRetry_.setInterval(4000);
+        connect(&desktop_, &DesktopIntegration::showRequested, this, [this](bool account) {
+            reveal(account);
+        });
+        connect(&desktop_, &DesktopIntegration::quitRequested, this, [this] {
+            quitting_ = true;
+            end(tr("正在退出 Osmium。"), true);
+            QCoreApplication::quit();
+        });
+        connect(qApp, &QGuiApplication::commitDataRequest, this, [this] { quitting_ = true; });
         connect(&signal_, &Signaling::statusChanged, this, [this] {
             if (!signal_.registered() && (sharingRequested_ || attempt_))
                 end(tr("信令连接中断，共享或远程连接已结束。"), true);
@@ -185,6 +197,18 @@ public:
         signal_.stop();
     }
 
+protected:
+    void closeEvent(QCloseEvent* event) override
+    {
+        if (!quitting_ && desktop_.canHideToTray()) {
+            event->ignore();
+            QApplication::setQuitOnLastWindowClosed(false);
+            hide();
+            return;
+        }
+        DesktopShell::closeEvent(event);
+    }
+
 private:
     enum class Phase { Challenge, Proof, Approval, Bridge, Media, Closing };
     struct Attempt {
@@ -212,6 +236,7 @@ private:
         const bool online = signal_.registered();
         const bool authenticated = signal_.authenticated();
         const bool hostControlled = attempt_ && attempt_->host && attempt_->streaming;
+        desktop_.setSharingStatus(sharingRequested_ && captureFd_ >= 0, hostControlled);
         setHomeStatus(signal_.deviceName(), online, hostControlled);
         setAccountName(signal_.accountName());
         networkStatus_->setText(online ? tr("信令已连接") : tr("正在连接信令服务…"));
@@ -241,6 +266,19 @@ private:
         connectButton_->setEnabled((online && !sharingRequested_ && !attempt_) ||
             (controller && attempt_->phase != Phase::Closing));
         connectButton_->setText(controller ? tr("断开连接") : tr("连接"));
+    }
+
+    void reveal(bool account)
+    {
+        if (quitting_) return;
+        if (account) showPage(Account);
+        if (isMinimized()) setWindowState(windowState() & ~Qt::WindowMinimized);
+        show();
+        QApplication::setQuitOnLastWindowClosed(true);
+        auto* active = QApplication::activeModalWidget();
+        auto* target = active ? active : this;
+        if (!QGuiApplication::platformName().startsWith(QStringLiteral("wayland"))) target->raise();
+        target->activateWindow();
     }
 
     void refreshAccessCode()
@@ -668,6 +706,7 @@ private:
         refresh();
     }
 
+    DesktopIntegration& desktop_;
     Signaling signal_;
     PortalSession portal_;
     QTimer timeout_;
@@ -682,6 +721,7 @@ private:
     uint32_t nodeId_ = 0;
     int captureFd_ = -1;
     bool sharingRequested_ = false;
+    bool quitting_ = false;
 };
 
 int main(int argc, char** argv)
@@ -708,7 +748,12 @@ int main(int argc, char** argv)
         qCritical("Expected a wss:// Osmium signaling URL");
         return 2;
     }
-    OsmiumWindow window(endpoint, parser.isSet(account));
+    DesktopIntegration desktop(endpoint);
+    const auto startup = desktop.start(parser.isSet(account), parser.isSet(server));
+    if (startup != DesktopIntegration::Startup::Primary)
+        return startup == DesktopIntegration::Startup::Forwarded ? 0 : 1;
+
+    OsmiumWindow window(endpoint, desktop, parser.isSet(account));
     window.show();
     return app.exec();
 }

@@ -21,6 +21,7 @@ set(MOBILE "${REPO}/mobile/android/app/src/main/cpp")
 add_executable(osmium
     main.cpp
     AccountApi.cpp
+    DesktopIntegration.cpp
     DesktopShell.cpp
     DesktopShell.qrc
     EmailLoginDialog.cpp
