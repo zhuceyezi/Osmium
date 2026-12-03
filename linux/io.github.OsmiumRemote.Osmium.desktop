@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Osmium
+Name[zh_CN]=Osmium 远程桌面
+Comment=Connect to or share a desktop with Osmium
+Comment[zh_CN]=远程控制其他设备或共享本机桌面
+Exec=osmium-remote
+Icon=io.github.OsmiumRemote.Osmium
+Terminal=false
+Categories=Network;RemoteAccess;
+StartupNotify=true
