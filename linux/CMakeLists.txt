@@ -5,6 +5,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
 
 find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Network WebSockets DBus)
 find_package(Threads REQUIRED)
@@ -18,6 +19,8 @@ set(REPO "${CMAKE_CURRENT_SOURCE_DIR}/..")
 set(MOBILE "${REPO}/mobile/android/app/src/main/cpp")
 add_executable(osmium
     main.cpp
+    DesktopShell.cpp
+    DesktopShell.qrc
     Signaling.cpp
     MediaSession.cpp
     ControllerView.cpp
@@ -41,3 +44,5 @@ install(FILES "${REPO}/assets/osmium_logo.svg"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
     RENAME io.github.OsmiumRemote.Osmium.svg)
 install(FILES "${REPO}/LICENSE" DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/osmium-remote")
+install(FILES "${REPO}/assets/licenses/FluentSystemIcons-LICENSE.txt"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/osmium-remote")

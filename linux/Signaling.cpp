@@ -96,6 +96,14 @@ void Signaling::stop()
     socket_.close();
 }
 
+void Signaling::retryNow()
+{
+    if (!running_) return;
+    socket_.abort();
+    reconnect_.stop();
+    open();
+}
+
 void Signaling::open()
 {
     if (socket_.state() == QAbstractSocket::UnconnectedState) {
@@ -170,6 +178,7 @@ void Signaling::receive(const QString& text)
         authenticated_ = message["accountAuthenticated"].toBool();
         if (awaitingLogin_ && !authenticated_) {
             token_.clear();
+            accountName_.clear();
             emit loginFailed(tr("信令服务未接受登录，请重试。"));
         }
         awaitingLogin_ = false;
@@ -223,6 +232,7 @@ void Signaling::loginWithKey(const QString& key)
             emit loginFailed(detail.isEmpty() ? tr("登录失败，请检查登录密钥后重试。") : detail);
         } else {
             token_ = login;
+            accountName_ = data["username"].toString().simplified().left(64);
             awaitingLogin_ = true;
             send({{"type", "auth_update"}, {"ltoken", token_}});
             QTimer::singleShot(6000, this, [this] {
@@ -240,6 +250,7 @@ void Signaling::loginWithKey(const QString& key)
 void Signaling::logout()
 {
     token_.clear();
+    accountName_.clear();
     authenticated_ = awaitingLogin_ = false;
     send({{"type", "auth_update"}, {"ltoken", ""}});
     emit statusChanged();

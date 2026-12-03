@@ -3,10 +3,18 @@
 #include "VideoDecodeGate.h"
 #include "VideoReassembler.h"
 
+#include <QAction>
 #include <QCloseEvent>
+#include <QHBoxLayout>
+#include <QIcon>
 #include <QKeyEvent>
+#include <QLabel>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPushButton>
+#include <QResizeEvent>
+#include <QStyle>
 #include <QWheelEvent>
 
 extern "C" {
@@ -32,6 +40,11 @@ namespace
     constexpr std::size_t maxFrameBytes = 16 * 1024 * 1024;
     constexpr std::int64_t maxFramePixels = 7680LL * 4320;
     constexpr std::size_t maxQueuedFrames = 32;
+    constexpr int toolbarHeight = 46;
+    constexpr int fullscreenRevealHeight = 8;
+    constexpr int peerLabelWidth = 220;
+    constexpr QKeyCombination fullscreenShortcut(Qt::Key_F11);
+    constexpr QKeyCombination disconnectShortcut(Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier, Qt::Key_Q);
 
     const AVCodec* softwareDecoder(proto::VideoCodecId codec)
     {
@@ -360,12 +373,94 @@ struct ControllerView::Decoder
     }
 };
 
-ControllerView::ControllerView(QWidget* parent) : QWidget(parent), decoder_(std::make_unique<Decoder>())
+ControllerView::ControllerView(QWidget* parent)
+    : QWidget(parent), decoder_(std::make_unique<Decoder>()), toolbar_(new QWidget(this)),
+      peerLabel_(new QLabel(toolbar_)), controlsMenu_(new QMenu(toolbar_)),
+      viewOnlyAction_(controlsMenu_->addAction(tr("仅观看"))),
+      fullscreenAction_(controlsMenu_->addAction(tr("全屏视图")))
 {
     setWindowTitle(tr("Osmium 远程桌面"));
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
     setAttribute(Qt::WA_OpaquePaintEvent);
+    setMinimumSize(400, 200);
+
+    toolbar_->setObjectName(QStringLiteral("sessionToolbar"));
+    toolbar_->setFixedHeight(toolbarHeight);
+    toolbar_->setAttribute(Qt::WA_NoMousePropagation);
+    toolbar_->installEventFilter(this);
+    toolbar_->setStyleSheet(QStringLiteral(
+        "QWidget#sessionToolbar { background: palette(window); border-bottom: 1px solid palette(mid); }"));
+    auto* layout = new QHBoxLayout(toolbar_);
+    layout->setContentsMargins(12, 0, 12, 1);
+    layout->setSpacing(8);
+
+    const QIcon logo = windowIcon();
+    if (!logo.isNull())
+    {
+        auto* brandIcon = new QLabel(toolbar_);
+        brandIcon->setPixmap(logo.pixmap(QSize(17, 17), devicePixelRatioF()));
+        layout->addWidget(brandIcon);
+    }
+    QFont peerFont = peerLabel_->font();
+    peerFont.setWeight(QFont::DemiBold);
+    peerLabel_->setFont(peerFont);
+    peerLabel_->setTextFormat(Qt::PlainText);
+    peerLabel_->setMaximumWidth(peerLabelWidth);
+    peerLabel_->setText(tr("远程桌面"));
+    layout->addWidget(peerLabel_);
+    layout->addStretch();
+
+    auto* controls = new QPushButton(tr("控制中心"), toolbar_);
+    controls->setIcon(QIcon::fromTheme(QStringLiteral("view-media-equalizer"),
+        style()->standardIcon(QStyle::SP_FileDialogDetailedView)));
+    controls->setIconSize(QSize(14, 14));
+    controls->setFixedHeight(28);
+    controls->setMinimumWidth(108);
+    controls->setFocusPolicy(Qt::NoFocus);
+    controls->setStyleSheet(QStringLiteral(
+        "QPushButton { border: 0; border-radius: 6px; background: palette(button); padding: 0 9px; }"
+        "QPushButton:hover, QPushButton:pressed { background: palette(midlight); }"));
+    layout->addWidget(controls);
+
+    controlsMenu_->setMinimumWidth(228);
+    viewOnlyAction_->setCheckable(true);
+    connect(viewOnlyAction_, &QAction::triggered, this, [this](bool checked) {
+        if (checked) releaseInputs();
+        localViewOnly_ = checked;
+    });
+    fullscreenAction_->setShortcut(fullscreenShortcut);
+    fullscreenAction_->setAutoRepeat(false);
+    addAction(fullscreenAction_);
+    connect(fullscreenAction_, &QAction::triggered, this, &ControllerView::toggleFullscreen);
+
+    controlsMenu_->addSeparator();
+    auto* disconnectAction = controlsMenu_->addAction(tr("断开远程连接"));
+    disconnectAction->setShortcut(disconnectShortcut);
+    disconnectAction->setAutoRepeat(false);
+    addAction(disconnectAction);
+    connect(disconnectAction, &QAction::triggered, this, &ControllerView::close);
+
+    connect(controls, &QPushButton::clicked, this, [this, controls] {
+        const QPoint anchor(controls->width() - controlsMenu_->sizeHint().width(), controls->height());
+        controlsMenu_->popup(controls->mapToGlobal(anchor));
+    });
+    connect(controlsMenu_, &QMenu::aboutToShow, this, [this, controls] {
+        releaseInputs();
+        toolbarHideTimer_.stop();
+        controls->setDown(true);
+    });
+    connect(controlsMenu_, &QMenu::aboutToHide, this, [this, controls] {
+        controls->setDown(false);
+        if (isFullScreen()) toolbarHideTimer_.start();
+    });
+    toolbarHideTimer_.setSingleShot(true);
+    toolbarHideTimer_.setInterval(350);
+    connect(&toolbarHideTimer_, &QTimer::timeout, this, [this] {
+        if (isFullScreen() && !toolbar_->underMouse() && !controlsMenu_->isVisible())
+            toolbar_->hide();
+    });
+
     resize(960, 540);
     inputSyncTimer_.setInterval(250);
     connect(&inputSyncTimer_, &QTimer::timeout, this, &ControllerView::sendInputState);
@@ -432,8 +527,11 @@ void ControllerView::presentFrame(QImage image)
 QRectF ControllerView::videoRect() const
 {
     if (displayedFrame_.isNull()) return {};
-    const QSizeF target = QSizeF(displayedFrame_.size()).scaled(QSizeF(size()), Qt::KeepAspectRatio);
-    return QRectF(QPointF((width() - target.width()) / 2, (height() - target.height()) / 2), target);
+    const qreal top = isFullScreen() ? 0 : toolbarHeight;
+    const QSizeF stage(width(), height() - top);
+    const QSizeF target = QSizeF(displayedFrame_.size()).scaled(stage, Qt::KeepAspectRatio);
+    return QRectF(QPointF((stage.width() - target.width()) / 2,
+                         top + (stage.height() - target.height()) / 2), target);
 }
 
 void ControllerView::paintEvent(QPaintEvent*)
@@ -443,17 +541,36 @@ void ControllerView::paintEvent(QPaintEvent*)
     if (displayedFrame_.isNull())
     {
         painter.setPen(Qt::white);
-        painter.drawText(rect(), Qt::AlignCenter, tr("正在等待远程画面…"));
+        QRect stage = rect();
+        if (!isFullScreen()) stage.setTop(toolbarHeight);
+        painter.drawText(stage, Qt::AlignCenter, tr("正在等待远程画面…"));
         return;
     }
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
     painter.drawImage(videoRect(), displayedFrame_);
 }
 
+void ControllerView::setPeerName(const QString& name)
+{
+    const QString peer = name.trimmed();
+    const QString label = peer.isEmpty() ? tr("远程桌面") : peer;
+    const QString shown = peerLabel_->fontMetrics().elidedText(label, Qt::ElideRight, peerLabelWidth);
+    peerLabel_->setText(shown);
+    peerLabel_->setToolTip(shown == label ? QString() : label.toHtmlEscaped());
+    setWindowTitle(peer.isEmpty() ? tr("Osmium 远程桌面") : tr("%1 - Osmium").arg(peer));
+}
+
+bool ControllerView::isViewOnly() const
+{
+    return enforcedViewOnly_ || localViewOnly_;
+}
+
 void ControllerView::setViewOnly(bool viewOnly)
 {
-    if (viewOnly && !viewOnly_) releaseInputs();
-    viewOnly_ = viewOnly;
+    if (viewOnly && !isViewOnly()) releaseInputs();
+    enforcedViewOnly_ = viewOnly;
+    viewOnlyAction_->setEnabled(!enforcedViewOnly_);
+    viewOnlyAction_->setChecked(isViewOnly());
 }
 
 bool ControllerView::event(QEvent* event)
@@ -466,13 +583,58 @@ bool ControllerView::event(QEvent* event)
     case QEvent::ShortcutOverride:
     case QEvent::KeyPress:
     case QEvent::KeyRelease:
-        if (!viewOnly_ && !displayedFrame_.isNull() && handleKey(static_cast<QKeyEvent*>(event)))
+    {
+        auto* key = static_cast<QKeyEvent*>(event);
+        if (event->type() == QEvent::ShortcutOverride &&
+            (key->keyCombination() == fullscreenShortcut || key->keyCombination() == disconnectShortcut))
+            break;
+        if (!isViewOnly() && !displayedFrame_.isNull() && handleKey(key))
             return true;
         break;
+    }
     default:
         break;
     }
     return QWidget::event(event);
+}
+
+bool ControllerView::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == toolbar_ && isFullScreen())
+    {
+        if (event->type() == QEvent::Enter) toolbarHideTimer_.stop();
+        if (event->type() == QEvent::Leave && !controlsMenu_->isVisible()) toolbarHideTimer_.start();
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void ControllerView::changeEvent(QEvent* event)
+{
+    QWidget::changeEvent(event);
+    if (event->type() != QEvent::WindowStateChange) return;
+    const Qt::WindowStates oldState = static_cast<QWindowStateChangeEvent*>(event)->oldState();
+    const bool fullscreen = isFullScreen();
+    if (oldState.testFlag(Qt::WindowFullScreen) == fullscreen) return;
+
+    releaseInputs();
+    toolbarHideTimer_.stop();
+    if (fullscreen) wasMaximized_ = oldState.testFlag(Qt::WindowMaximized);
+    toolbar_->setVisible(!fullscreen);
+    fullscreenAction_->setText(fullscreen ? tr("退出全屏") : tr("全屏视图"));
+    update();
+}
+
+void ControllerView::toggleFullscreen()
+{
+    if (!isFullScreen()) showFullScreen();
+    else if (wasMaximized_) showMaximized();
+    else showNormal();
+}
+
+void ControllerView::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    toolbar_->resize(event->size().width(), toolbarHeight);
 }
 
 void ControllerView::closeEvent(QCloseEvent* event)
@@ -537,14 +699,21 @@ bool ControllerView::sendMousePosition(const QPointF& position, bool clampToVide
 
 void ControllerView::mouseMoveEvent(QMouseEvent* event)
 {
-    if (!viewOnly_ && sendMousePosition(event->position(), heldButtons_ != 0)) event->accept();
+    if (isFullScreen() && !toolbar_->isVisible() && heldButtons_ == 0 &&
+        event->position().y() < fullscreenRevealHeight)
+    {
+        toolbar_->show();
+        event->accept();
+        return;
+    }
+    if (!isViewOnly() && sendMousePosition(event->position(), heldButtons_ != 0)) event->accept();
     else event->ignore();
 }
 
 void ControllerView::mousePressEvent(QMouseEvent* event)
 {
     const auto button = mouseButton(event->button());
-    if (!viewOnly_ && button && sendMousePosition(event->position()))
+    if (!isViewOnly() && button && sendMousePosition(event->position()))
     {
         setFocus(Qt::MouseFocusReason);
         sendMouseButton(button, true);
@@ -556,7 +725,7 @@ void ControllerView::mousePressEvent(QMouseEvent* event)
 void ControllerView::mouseReleaseEvent(QMouseEvent* event)
 {
     const auto button = mouseButton(event->button());
-    if (!viewOnly_ && button && (heldButtons_ & (1U << (button - 1))))
+    if (!isViewOnly() && button && (heldButtons_ & (1U << (button - 1))))
     {
         sendMousePosition(event->position(), true);
         sendMouseButton(button, false);
@@ -580,7 +749,7 @@ void ControllerView::wheelEvent(QWheelEvent* event)
 {
     const QPoint angle = event->angleDelta();
     const QPoint delta = angle.isNull() ? event->pixelDelta() : angle;
-    if (viewOnly_ || delta.isNull() || !sendMousePosition(event->position()))
+    if (isViewOnly() || delta.isNull() || !sendMousePosition(event->position()))
     {
         event->ignore();
         return;

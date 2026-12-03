@@ -17,6 +17,7 @@ public:
     explicit Signaling(const QUrl& endpoint, QObject* parent = nullptr);
     void start();
     void stop();
+    void retryNow();
     void setAllowRemote(bool allow);
     void loginWithKey(const QString& key);
     void logout();
@@ -27,6 +28,7 @@ public:
     bool loggingIn() const { return loggingIn_; }
     QString deviceId() const { return deviceId_; }
     QString deviceName() const { return deviceName_; }
+    QString accountName() const { return authenticated_ ? accountName_ : QString(); }
 
 signals:
     void statusChanged();
@@ -52,6 +54,7 @@ private:
     QString instanceId_;
     QString deviceName_;
     QString token_;
+    QString accountName_;
     bool running_ = false;
     bool registered_ = false;
     bool guestController_ = false;

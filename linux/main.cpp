@@ -3,29 +3,29 @@
 #include <utility>
 
 #include <QApplication>
+#include <QAction>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QCommandLineParser>
-#include <QFormLayout>
-#include <QGroupBox>
-#include <QHBoxLayout>
 #include <QIcon>
-#include <QInputDialog>
 #include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QScreen>
+#include <QSettings>
 #include <QTimer>
-#include <QVBoxLayout>
-#include <QWidget>
 
 #include <mbedtls/platform_util.h>
 #include <unistd.h>
 
 #include "ControllerView.h"
+#include "DesktopShell.h"
 #include "MediaSession.h"
 #include "MobileCrypto.h"
 #include "PortalSession.h"
@@ -69,76 +69,63 @@ QString newAccessCode()
 }
 }
 
-class OsmiumWindow final : public QWidget
+class OsmiumWindow final : public DesktopShell
 {
 public:
-    explicit OsmiumWindow(const QUrl& endpoint) : signal_(endpoint), portal_(this)
+    explicit OsmiumWindow(const QUrl& endpoint) : DesktopShell(endpoint), signal_(endpoint), portal_(this)
     {
-        setWindowTitle(tr("Osmium 远程桌面"));
-        setMinimumWidth(470);
-
-        auto* layout = new QVBoxLayout(this);
-        auto* service = new QHBoxLayout;
-        networkStatus_ = new QLabel;
-        loginButton_ = new QPushButton(tr("登录"));
-        service->addWidget(networkStatus_, 1);
-        service->addWidget(loginButton_);
-        layout->addLayout(service);
-
-        auto* shareBox = new QGroupBox(tr("共享本机"));
-        auto* shareForm = new QFormLayout(shareBox);
-        deviceLabel_ = new QLabel;
-        deviceLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        codeLabel_ = new QLabel;
-        codeLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        allowInput_ = new QCheckBox(tr("允许对方使用键盘和鼠标"));
-        allowInput_->setChecked(true);
-        screen_ = new QComboBox;
-        shareButton_ = new QPushButton(tr("共享本机"));
-        shareForm->addRow(tr("设备 ID"), deviceLabel_);
-        shareForm->addRow(tr("临时访问码"), codeLabel_);
-        shareForm->addRow(allowInput_);
-        shareForm->addRow(tr("屏幕"), screen_);
-        shareForm->addRow(shareButton_);
-        layout->addWidget(shareBox);
-
-        auto* connectBox = new QGroupBox(tr("控制其他设备"));
-        auto* connectForm = new QFormLayout(connectBox);
-        target_ = new QLineEdit;
-        target_->setMaxLength(24);
-        target_->setPlaceholderText(tr("输入对方的设备 ID"));
-        code_ = new QLineEdit;
-        code_->setMaxLength(128);
-        code_->setEchoMode(QLineEdit::Password);
-        viewOnly_ = new QCheckBox(tr("仅观看"));
-        connectButton_ = new QPushButton(tr("连接"));
-        connectForm->addRow(tr("设备 ID"), target_);
-        connectForm->addRow(tr("访问码"), code_);
-        connectForm->addRow(viewOnly_);
-        connectForm->addRow(connectButton_);
-        layout->addWidget(connectBox);
-
-        status_ = new QLabel;
-        status_->setTextFormat(Qt::PlainText);
-        status_->setWordWrap(true);
-        status_->setMinimumHeight(status_->fontMetrics().lineSpacing() * 3);
-        status_->setMaximumHeight(status_->minimumHeight());
-        layout->addWidget(status_);
+        QSettings settings;
+        allowInput_->setChecked(settings.value(QStringLiteral("ui/allowInput"), true).toBool());
+        verification_->setCurrentIndex(settings.value(QStringLiteral("ui/localApproval"), false).toBool() ? 1 : 0);
+        const auto resolution = resolution_->findData(settings.value(QStringLiteral("ui/resolution")).toSize());
+        if (resolution >= 0) resolution_->setCurrentIndex(resolution);
+        const auto fps = frameRate_->findData(settings.value(QStringLiteral("ui/frameRate")).toInt());
+        if (fps >= 0) frameRate_->setCurrentIndex(fps);
 
         timeout_.setSingleShot(true);
         bridgeRetry_.setInterval(4000);
         connect(&signal_, &Signaling::statusChanged, this, [this] {
             if (!signal_.registered() && (sharingRequested_ || attempt_))
                 end(tr("信令连接中断，共享或远程连接已结束。"), true);
-            if (signal_.authenticated() && status_->text() == tr("正在登录…"))
-                status_->clear();
+            if (signal_.authenticated() && !accountWasAuthenticated_)
+                postStatus(tr("已登录 Osmium。"));
+            accountWasAuthenticated_ = signal_.authenticated();
             refresh();
         });
         connect(&signal_, &Signaling::messageReceived, this, [this](const auto& message) { receive(message); });
-        connect(&signal_, &Signaling::loginFailed, this, [this](const auto& message) { status_->setText(message); });
+        connect(&signal_, &Signaling::loginFailed, this, [this](const auto& message) { postStatus(message); });
         connect(loginButton_, &QPushButton::clicked, this, [this] { login(); });
+        connect(loginKey_, &QLineEdit::returnPressed, this, [this] {
+            if (loginButton_->isEnabled()) login();
+        });
         connect(shareButton_, &QPushButton::clicked, this, [this] { toggleShare(); });
-        connect(allowInput_, &QCheckBox::toggled, this, [this] { refresh(); });
+        connect(showCode_, &QPushButton::toggled, this, [this] { refreshAccessCode(); });
+        connect(refreshCode_, &QPushButton::clicked, this, [this] {
+            if (accessCode_.isEmpty() || attempt_) return;
+            accessCode_ = newAccessCode();
+            showCode_->setChecked(false);
+            refreshAccessCode();
+        });
+        connect(copyCode_, &QPushButton::clicked, this, [this] {
+            if (accessCode_.isEmpty() || attempt_) return;
+            QGuiApplication::clipboard()->setText(
+                tr("Osmium 设备ID: %1 | 远控代码: %2").arg(displayId(signal_.deviceId()), accessCode_));
+            postStatus(tr("已复制设备 ID 和验证码。"));
+        });
+        connect(reconnectAction_, &QAction::triggered, this, [this] { signal_.retryNow(); });
+        connect(allowInput_, &QCheckBox::toggled, this, [this](bool checked) {
+            QSettings().setValue(QStringLiteral("ui/allowInput"), checked);
+            refresh();
+        });
+        connect(verification_, &QComboBox::currentIndexChanged, this, [](int index) {
+            QSettings().setValue(QStringLiteral("ui/localApproval"), index == 1);
+        });
+        connect(resolution_, &QComboBox::currentIndexChanged, this, [this] {
+            QSettings().setValue(QStringLiteral("ui/resolution"), resolution_->currentData());
+        });
+        connect(frameRate_, &QComboBox::currentIndexChanged, this, [this] {
+            QSettings().setValue(QStringLiteral("ui/frameRate"), frameRate_->currentData());
+        });
         connect(qApp, &QGuiApplication::screenAdded, this, [this] { updateScreens(); });
         connect(qApp, &QGuiApplication::screenRemoved, this, [this] { updateScreens(); });
         connect(connectButton_, &QPushButton::clicked, this, [this] {
@@ -146,6 +133,9 @@ public:
             else connectRemote();
         });
         connect(code_, &QLineEdit::returnPressed, this, [this] {
+            if (connectButton_->isEnabled() && !attempt_) connectRemote();
+        });
+        connect(target_, &QLineEdit::returnPressed, this, [this] {
             if (connectButton_->isEnabled() && !attempt_) connectRemote();
         });
         connect(&portal_, &PortalSession::ready, this, [this](int fd, uint32_t node) {
@@ -157,7 +147,7 @@ public:
             nodeId_ = node;
             accessCode_ = newAccessCode();
             signal_.setAllowRemote(true);
-            status_->setText(tr("等待连接。请将设备 ID 和访问码发给控制端。"));
+            postStatus(tr("等待连接。请将设备 ID 和访问码发给控制端。"));
             refresh();
         });
         connect(&portal_, &PortalSession::failed, this, [this](const auto& message) {
@@ -187,10 +177,11 @@ public:
     }
 
 private:
-    enum class Phase { Challenge, Proof, Bridge, Media, Closing };
+    enum class Phase { Challenge, Proof, Approval, Bridge, Media, Closing };
     struct Attempt {
         QString id;
         QString peer;
+        QString peerName;
         QByteArray accessCode;
         MediaSession::Token token{};
         MediaSession::Key tag{};
@@ -199,6 +190,7 @@ private:
         Phase phase = Phase::Challenge;
         bool host = false;
         bool viewOnly = false;
+        bool streaming = false;
         ~Attempt()
         {
             mbedtls_platform_zeroize(tag.data(), tag.size());
@@ -209,25 +201,47 @@ private:
     void refresh()
     {
         const bool online = signal_.registered();
-        networkStatus_->setText(!online ? tr("正在连接信令服务…") :
-            signal_.authenticated() ? tr("在线 · 已登录") : tr("在线"));
-        loginButton_->setText(signal_.authenticated() ? tr("退出登录") : tr("登录"));
-        loginButton_->setEnabled(online && !attempt_ && !signal_.loggingIn());
-        deviceLabel_->setText(signal_.deviceId());
-        codeLabel_->setText(accessCode_.isEmpty() ? tr("共享后生成") : accessCode_);
+        const bool authenticated = signal_.authenticated();
+        const bool hostControlled = attempt_ && attempt_->host && attempt_->streaming;
+        setHomeStatus(signal_.deviceName(), online, hostControlled);
+        setAccountName(signal_.accountName());
+        networkStatus_->setText(online ? tr("信令已连接") : tr("正在连接信令服务…"));
+        reconnectAction_->setEnabled(!attempt_ && !sharingRequested_);
+        loginPrompt_->setVisible(!signal_.canControl());
+        const bool accountReady = online && !attempt_ && !signal_.loggingIn();
+        loginButton_->setText(authenticated ? tr("退出登录") : tr("登录"));
+        loginButton_->setEnabled(accountReady);
+        loginKey_->setEnabled(accountReady && !authenticated);
+        accountState_->setText(authenticated ? tr("已登录，可以发起远程控制。") :
+            !online ? tr("正在连接信令服务…") : tr("使用登录密钥登录后，即可控制远程设备。"));
+        deviceLabel_->setText(displayId(signal_.deviceId()));
+        refreshAccessCode();
         allowInput_->setEnabled(!sharingRequested_ && !attempt_);
+        syncInputButton();
+        verification_->setEnabled(!attempt_);
         screen_->setEnabled(useScreenSelector() && !sharingRequested_ && !attempt_);
         shareButton_->setEnabled(sharingRequested_ || (online && !attempt_));
-        shareButton_->setText(sharingRequested_ ? tr("停止共享") : tr("共享本机"));
+        shareButton_->setChecked(sharingRequested_);
+        shareButton_->setToolTip(sharingRequested_ ? tr("停止共享") : tr("允许他人远程协助"));
         const bool controller = attempt_ && !attempt_->host;
-        const bool connectingAllowed = online && signal_.canControl() && !sharingRequested_ && !attempt_;
-        target_->setEnabled(connectingAllowed);
-        code_->setEnabled(connectingAllowed);
-        viewOnly_->setEnabled(connectingAllowed);
-        connectButton_->setEnabled(connectingAllowed || (controller && attempt_->phase != Phase::Closing));
+        target_->setEnabled(!sharingRequested_ && !attempt_);
+        code_->setEnabled(target_->isEnabled());
+        viewOnly_->setEnabled(target_->isEnabled());
+        connectButton_->setEnabled((online && !sharingRequested_ && !attempt_) ||
+            (controller && attempt_->phase != Phase::Closing));
         connectButton_->setText(controller ? tr("断开连接") : tr("连接"));
-        if (online && !signal_.canControl() && !attempt_ && !sharingRequested_ && status_->text().isEmpty())
-            status_->setText(tr("连接远程设备前，请使用 Osmium 登录密钥登录。"));
+    }
+
+    void refreshAccessCode()
+    {
+        const bool available = !accessCode_.isEmpty() && !attempt_;
+        if (!available) showCode_->setChecked(false);
+        const bool visible = showCode_->isChecked();
+        codeLabel_->setText(available ? visible ? accessCode_ : tr("••••••") : tr("—"));
+        for (auto* button : {showCode_, refreshCode_, copyCode_}) button->setEnabled(available);
+        const auto action = visible ? tr("隐藏验证码") : tr("显示验证码");
+        showCode_->setAccessibleName(action);
+        showCode_->setToolTip(action);
     }
 
     bool useScreenSelector() const
@@ -258,17 +272,18 @@ private:
     {
         if (signal_.authenticated()) {
             signal_.logout();
-            status_->clear();
-            refresh();
+            postStatus({});
             return;
         }
-        bool accepted = false;
-        const auto key = QInputDialog::getText(this, tr("登录 Osmium"), tr("登录密钥"),
-                                               QLineEdit::Password, {}, &accepted);
-        if (accepted && !key.trimmed().isEmpty()) {
-            status_->setText(tr("正在登录…"));
-            signal_.loginWithKey(key.trimmed());
+        const auto key = loginKey_->text().trimmed();
+        if (key.isEmpty()) {
+            postStatus(tr("请输入登录密钥。"));
+            loginKey_->setFocus();
+            return;
         }
+        loginKey_->clear();
+        postStatus(tr("正在登录…"));
+        signal_.loginWithKey(key);
     }
 
     void toggleShare()
@@ -283,7 +298,7 @@ private:
             if (auto* screen = screen_->currentData().value<QScreen*>())
                 position = screen->geometry().topLeft();
         }
-        status_->setText(position ? tr("请在 KDE 授权窗口确认共享。") : tr("请在系统授权窗口确认共享。"));
+        postStatus(position ? tr("请在 KDE 授权窗口确认共享。") : tr("请在系统授权窗口确认共享。"));
         refresh();
         portal_.begin(allowInput_->isChecked(), position);
     }
@@ -293,22 +308,28 @@ private:
         if (!std::exchange(sharingRequested_, false)) return;
         signal_.setAllowRemote(false);
         accessCode_.clear();
+        showCode_->setChecked(false);
         if (captureFd_ >= 0) ::close(std::exchange(captureFd_, -1));
         portal_.close();
     }
 
     void connectRemote()
     {
+        if (!signal_.canControl()) {
+            showPage(Account);
+            loginKey_->setFocus();
+            return;
+        }
         const auto peer = deviceNumber(target_->text());
         const auto code = code_->text().trimmed().toUpper().toUtf8();
         if (peer.isEmpty() || peer == signal_.deviceId() || code.isEmpty()) {
-            status_->setText(tr("请输入对方的设备 ID 和访问码。"));
+            postStatus(tr("请输入对方的设备 ID 和访问码。"));
             return;
         }
         auto next = std::make_unique<Attempt>();
         next->keys = std::make_unique<EcdhKeyPair>();
         if (!RandomBytes(next->token.data(), next->token.size()) || !GenerateEcdhP256KeyPair(*next->keys)) {
-            status_->setText(tr("无法生成会话密钥。"));
+            postStatus(tr("无法生成会话密钥。"));
             return;
         }
         next->id = QString::fromLatin1(tokenBytes(next->token).toHex().toUpper());
@@ -323,7 +344,7 @@ private:
             {"enableEncryption", true}, {"viewOnly", attempt_->viewOnly}, {"candidates", QJsonArray{}},
         });
         timeout_.start(20000);
-        status_->setText(tr("正在联系被控端…"));
+        postStatus(tr("正在联系被控端…"));
         refresh();
     }
 
@@ -350,6 +371,7 @@ private:
         if (!attempt_ || attempt_->phase == Phase::Closing || id != attempt_->id) return;
         if (type == "connect_challenge" && attempt_->phase == Phase::Challenge) {
             if (deviceNumber(message["hostDeviceId"].toString()) != attempt_->peer) return;
+            attempt_->peerName = message["hostName"].toString().simplified().left(64);
             auto nonce = unbase64(message["hostChallengeNonce"]);
             if (!message["enableEncryption"].toBool(true) || !derive(unbase64(message["hostPublicKey"]), nonce)) {
                 end(tr("远程会话加密协商失败。"), true);
@@ -373,9 +395,8 @@ private:
                 end(tr("对方提供的访问码无效。请重新开启共享。"), false);
                 return;
             }
-            publishCandidates("connect_auth_verified", {
-                {"targetClientDeviceId", attempt_->peer}, {"hostVersion", protocolVersion},
-            });
+            if (verification_->currentIndex() == 1) askToApprove();
+            else approveIncoming();
         } else if (type == "bridge_ready" && attempt_->phase == Phase::Bridge) {
             const auto peer = deviceNumber(message["peerDeviceId"].toString());
             if (!peer.isEmpty() && peer != attempt_->peer) return;
@@ -406,6 +427,7 @@ private:
         auto next = std::make_unique<Attempt>();
         next->id = id;
         next->peer = peer;
+        next->peerName = request["clientName"].toString().simplified().left(64);
         next->host = true;
         next->viewOnly = !allowInput_->isChecked() || request["viewOnlyRequested"].toBool();
         next->phase = Phase::Proof;
@@ -432,8 +454,44 @@ private:
             {"enableEncryption", true}, {"webrtcSupported", false},
         });
         timeout_.start(15000);
-        status_->setText(tr("正在验证控制端的访问码…"));
+        postStatus(tr("正在验证控制端的访问码…"));
         refresh();
+    }
+
+    void askToApprove()
+    {
+        attempt_->phase = Phase::Approval;
+        const auto id = attempt_->id;
+        const auto peer = attempt_->peerName.isEmpty() ? displayId(attempt_->peer) :
+            tr("%1 (%2)").arg(attempt_->peerName, displayId(attempt_->peer));
+        auto* dialog = new QMessageBox(QMessageBox::Question, tr("收到远程协助请求"), {},
+                                      QMessageBox::Yes | QMessageBox::No, this);
+        dialog->setTextFormat(Qt::PlainText);
+        dialog->setText(tr("允许 %1 远程协助本机？").arg(peer));
+        dialog->button(QMessageBox::Yes)->setText(tr("允许"));
+        dialog->button(QMessageBox::No)->setText(tr("拒绝"));
+        dialog->setDefaultButton(QMessageBox::No);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        approvalDialog_ = dialog;
+        connect(dialog, &QDialog::finished, this, [this, id](int result) {
+            approvalDialog_.clear();
+            if (!attempt_ || attempt_->id != id || attempt_->phase != Phase::Approval) return;
+            if (result == QMessageBox::Yes) {
+                approveIncoming();
+            } else {
+                reject(id, attempt_->peer, "USER_DECLINED", "Host user declined connection");
+                end(tr("已拒绝本次协助请求。"), false);
+            }
+        });
+        timeout_.start(12000);
+        dialog->open();
+    }
+
+    void approveIncoming()
+    {
+        publishCandidates("connect_auth_verified", {
+            {"targetClientDeviceId", attempt_->peer}, {"hostVersion", protocolVersion},
+        });
     }
 
     bool derive(const QByteArray& peer, const QByteArray& nonce)
@@ -471,7 +529,7 @@ private:
         signal_.send(payload);
         timeout_.start(18000);
         bridgeRetry_.start();
-        status_->setText(tr("正在建立局域网直连…"));
+        postStatus(tr("正在建立局域网直连…"));
     }
 
     void startMedia(const QJsonObject& route)
@@ -487,6 +545,7 @@ private:
         const auto id = attempt_->id;
         if (!attempt_->host) {
             view_ = std::make_unique<ControllerView>();
+            view_->setPeerName(attempt_->peerName.isEmpty() ? displayId(attempt_->peer) : attempt_->peerName);
             view_->setViewOnly(attempt_->viewOnly);
             connect(view_.get(), &ControllerView::inputPacket, media_.get(), &MediaSession::sendInput);
             connect(view_.get(), &ControllerView::keyFrameNeeded, media_.get(), &MediaSession::requestKeyFrame);
@@ -504,8 +563,13 @@ private:
         }
         connect(media_.get(), &MediaSession::streaming, this, [this, id] {
             if (!attempt_ || attempt_->id != id || attempt_->phase != Phase::Media) return;
-            if (view_) view_->show();
-            status_->setText(attempt_->host ? tr("正在共享桌面。") : tr("远程桌面已连接。"));
+            attempt_->streaming = true;
+            if (view_) {
+                addRecentDevice(attempt_->peer, attempt_->peerName);
+                view_->show();
+            }
+            postStatus(attempt_->host ? tr("正在共享桌面。") : tr("远程桌面已连接。"));
+            refresh();
             confirm(id);
             QTimer::singleShot(2000, this, [this, id] { confirm(id); });
         }, Qt::QueuedConnection);
@@ -513,13 +577,15 @@ private:
             if (!attempt_ || attempt_->id != id) return;
             if (attempt_->phase != Phase::Closing) {
                 notifyEnd(!error.isEmpty());
-                status_->setText(error.isEmpty() ? tr("远程会话已结束。") : error);
+                postStatus(error.isEmpty() ? tr("远程会话已结束。") : error);
             }
             resetAttempt();
         }, Qt::QueuedConnection);
+        const auto size = resolution_->currentData().toSize();
+        const MediaSession::VideoProfile profile{size.width(), size.height(), frameRate_->currentData().toInt()};
         media_->start(attempt_->token, attempt_->tag, candidates, route["kcpEnabled"].toBool(),
             route["samePublicNetwork"].toBool(), route["punchDelayMs"].toInt(),
-            attempt_->viewOnly, attempt_->host ? std::exchange(captureFd_, -1) : -1, nodeId_, view_.get());
+            attempt_->viewOnly, attempt_->host ? std::exchange(captureFd_, -1) : -1, nodeId_, view_.get(), profile);
         mbedtls_platform_zeroize(attempt_->tag.data(), attempt_->tag.size());
     }
 
@@ -542,8 +608,13 @@ private:
         timeout_.stop();
         bridgeRetry_.stop();
         if (notify) notifyEnd(false);
+        if (approvalDialog_) {
+            disconnect(approvalDialog_, nullptr, this, nullptr);
+            approvalDialog_->close();
+            approvalDialog_.clear();
+        }
         closeSharing();
-        status_->setText(message);
+        postStatus(message);
         if (attempt_ && attempt_->phase == Phase::Media) {
             attempt_->phase = Phase::Closing;
             media_->cancel();
@@ -572,18 +643,8 @@ private:
     std::unique_ptr<Attempt> attempt_;
     std::unique_ptr<ControllerView> view_;
     std::unique_ptr<MediaSession> media_;
-    QLabel* networkStatus_ = nullptr;
-    QLabel* status_ = nullptr;
-    QLabel* deviceLabel_ = nullptr;
-    QLabel* codeLabel_ = nullptr;
-    QPushButton* loginButton_ = nullptr;
-    QPushButton* shareButton_ = nullptr;
-    QPushButton* connectButton_ = nullptr;
-    QLineEdit* target_ = nullptr;
-    QLineEdit* code_ = nullptr;
-    QCheckBox* allowInput_ = nullptr;
-    QCheckBox* viewOnly_ = nullptr;
-    QComboBox* screen_ = nullptr;
+    QPointer<QMessageBox> approvalDialog_;
+    bool accountWasAuthenticated_ = false;
     QString accessCode_;
     uint32_t nodeId_ = 0;
     int captureFd_ = -1;
@@ -596,7 +657,7 @@ int main(int argc, char** argv)
     app.setApplicationName(QStringLiteral("Osmium"));
     app.setApplicationVersion(QString::fromLatin1(protocolVersion));
     app.setDesktopFileName(QStringLiteral("io.github.OsmiumRemote.Osmium"));
-    app.setWindowIcon(QIcon::fromTheme(QStringLiteral("io.github.OsmiumRemote.Osmium")));
+    app.setWindowIcon(QIcon(QStringLiteral(":/osmium/logo.png")));
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QObject::tr("Osmium 原生 Linux 远程桌面"));

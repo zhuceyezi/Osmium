@@ -71,14 +71,14 @@ bool MediaSession::setKey(const Key& key)
 
 void MediaSession::start(const Token& token, const Key& tag, const QJsonArray& candidates,
                          bool kcp, bool sameNetwork, int punchDelay, bool viewOnly,
-                         int pipewireFd, uint32_t nodeId, ControllerView* view)
+                         int pipewireFd, uint32_t nodeId, ControllerView* view, VideoProfile profile)
 {
     const auto lan = lanCandidates(candidates);
     const auto peers = QJsonDocument(lan).toJson(QJsonDocument::Compact);
     auto auth = std::make_unique<SessionTag>();
     auth->bytes = tag;
     worker_ = std::jthread([this, token, auth = std::move(auth), peers, hasPeers = !lan.isEmpty(), kcp, sameNetwork,
-                            punchDelay, viewOnly, pipewireFd, nodeId, view](std::stop_token stop) {
+                            punchDelay, viewOnly, pipewireFd, nodeId, view, profile](std::stop_token stop) {
         int route = 0;
         std::string activeEndpoint;
         transport_.SetPunchHint(punchDelay, sameNetwork);
@@ -91,7 +91,7 @@ void MediaSession::start(const Token& token, const Key& tag, const QJsonArray& c
         } else {
             transport_.SetKcpEnabled(kcp);
             if (host_) error = runHost(stop, auth->bytes, viewOnly, pipewireFd, nodeId);
-            else error = runController(stop, auth->bytes, *view);
+            else error = runController(stop, auth->bytes, *view, profile);
             proto::AppPacketHeader disconnect{};
             transport_.SendEncrypted(Type::Disconnect, &disconnect, sizeof(disconnect));
         }
@@ -264,10 +264,11 @@ QString MediaSession::runHost(std::stop_token stop, const Key& tag, bool viewOnl
     return {};
 }
 
-QString MediaSession::runController(std::stop_token stop, const Key& tag, ControllerView& view)
+QString MediaSession::runController(std::stop_token stop, const Key& tag, ControllerView& view,
+                                    const VideoProfile& profile)
 {
     std::string authError;
-    if (transport_.AuthenticateClient(tag.data(), 1920, 1080, defaultFps, defaultBitrate,
+    if (transport_.AuthenticateClient(tag.data(), profile.width, profile.height, profile.fps, defaultBitrate,
                                       int(proto::VideoCodecId::H264), 0, 4500, authError) != 1)
         return tr("远端未完成传输认证，请检查访问码。");
 

@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/osmium">
+        <file alias="logo.png">../assets/osmium_logo.png</file>
+        <file alias="fluent.ttf">../src/Osmium.App/Assets/Fonts/FluentSystemIcons-Regular.ttf</file>
+    </qresource>
+</RCC>
