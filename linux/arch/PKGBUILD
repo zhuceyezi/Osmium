@@ -5,7 +5,7 @@ pkgdesc='Native Osmium remote desktop controller and Wayland host'
 arch=('x86_64')
 url='https://github.com/zhuceyezi/Osmium'
 license=('MIT')
-depends=('ffmpeg' 'gcc-libs' 'glibc' 'libpipewire' 'mbedtls3' 'qt6-base' 'qt6-websockets'
+depends=('ffmpeg' 'gcc-libs' 'glibc' 'libpipewire' 'mbedtls3' 'qrencode' 'qt6-base' 'qt6-websockets'
          'xdg-desktop-portal')
 optdepends=('pipewire: capture the local screen'
             'xdg-desktop-portal-kde: screen and input permission on KDE Plasma Wayland')

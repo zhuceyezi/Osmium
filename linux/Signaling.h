@@ -2,12 +2,13 @@
 
 #include <QElapsedTimer>
 #include <QJsonObject>
-#include <QNetworkAccessManager>
 #include <QObject>
 #include <QString>
 #include <QTimer>
 #include <QUrl>
 #include <QWebSocket>
+
+#include "AccountApi.h"
 
 class Signaling : public QObject
 {
@@ -20,12 +21,15 @@ public:
     void retryNow();
     void setAllowRemote(bool allow);
     void loginWithKey(const QString& key);
+    void adoptAccountSession(const QJsonObject& data, const QString& requestDeviceId);
     void logout();
     void send(const QJsonObject& message);
     bool registered() const { return registered_; }
     bool canControl() const { return guestController_ || authenticated_; }
     bool authenticated() const { return authenticated_; }
-    bool loggingIn() const { return loggingIn_; }
+    bool loggingIn() const { return loggingIn_ || awaitingLogin_; }
+    AccountApi& accountApi() { return accountApi_; }
+    QJsonObject accountIdentity() const;
     QString deviceId() const { return deviceId_; }
     QString deviceName() const { return deviceName_; }
     QString accountName() const { return authenticated_ ? accountName_ : QString(); }
@@ -41,12 +45,14 @@ private:
     void receive(const QString& message);
     bool saveIdentity() const;
     void publishStatus();
+    void finishAccountAuthentication();
 
     QUrl endpoint_;
     QWebSocket socket_;
-    QNetworkAccessManager network_;
+    AccountApi accountApi_;
     QTimer heartbeat_;
     QTimer reconnect_;
+    QTimer loginConfirmation_;
     QElapsedTimer lastActivity_;
     QString deviceId_;
     QString deviceSecret_;

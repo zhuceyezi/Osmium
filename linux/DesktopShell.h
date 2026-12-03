@@ -41,6 +41,9 @@ protected:
     QLabel* codeLabel_ = nullptr;
     QLineEdit* loginKey_ = nullptr;
     QPushButton* loginButton_ = nullptr;
+    QPushButton* qrLoginButton_ = nullptr;
+    QPushButton* emailLoginButton_ = nullptr;
+    QPushButton* oauthLoginButton_ = nullptr;
     QPushButton* shareButton_ = nullptr;
     QPushButton* showCode_ = nullptr;
     QPushButton* refreshCode_ = nullptr;

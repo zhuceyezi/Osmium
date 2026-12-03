@@ -465,9 +465,24 @@ QWidget* DesktopShell::accountPage()
     mark->setPixmap(QIcon(QStringLiteral(":/osmium/logo.png")).pixmap(QSize(32, 32), devicePixelRatioF()));
     profile->addWidget(mark);
     profile->addWidget(label(tr("登录 Osmium"), "section"));
-    accountState_ = note(tr("使用登录密钥登录后，即可控制远程设备。"));
+    accountState_ = note(tr("登录 Osmium 账户后，即可发起远程控制。"));
     accountState_->setFixedHeight(40);
     profile->addWidget(accountState_);
+    auto* methods = new QHBoxLayout;
+    methods->setSpacing(10);
+    qrLoginButton_ = button(tr("扫码登录"), "primary");
+    qrLoginButton_->setObjectName(QStringLiteral("qrLogin"));
+    emailLoginButton_ = button(tr("邮箱登录"));
+    emailLoginButton_->setObjectName(QStringLiteral("emailLogin"));
+    oauthLoginButton_ = button(tr("第三方登录"));
+    oauthLoginButton_->setObjectName(QStringLiteral("oauthLogin"));
+    for (auto* method : {qrLoginButton_, emailLoginButton_, oauthLoginButton_})
+        methods->addWidget(method, 1);
+    profile->addLayout(methods);
+    auto* separator = new QFrame;
+    separator->setObjectName(QStringLiteral("cardDivider"));
+    separator->setFixedHeight(1);
+    profile->addWidget(separator);
     auto* form = new QGridLayout;
     form->setHorizontalSpacing(10);
     form->setVerticalSpacing(5);
@@ -478,8 +493,8 @@ QWidget* DesktopShell::accountPage()
     loginKey_->setInputMethodHints(Qt::ImhSensitiveData | Qt::ImhNoPredictiveText);
     loginKey_->setPlaceholderText(tr("请输入登录密钥"));
     field(form, 0, tr("登录密钥"), loginKey_);
-    loginButton_ = button(tr("登录"), "primary");
-    loginButton_->setFixedWidth(106);
+    loginButton_ = button(tr("使用密钥登录"));
+    loginButton_->setFixedWidth(132);
     form->addWidget(loginButton_, 1, 1);
     profile->addLayout(form);
     layout->addStretch();

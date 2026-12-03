@@ -14,13 +14,18 @@ find_package(MbedTLS 3.6...<4 REQUIRED CONFIG
     HINTS /usr/lib/mbedtls3/cmake/MbedTLS)
 pkg_check_modules(PIPEWIRE REQUIRED IMPORTED_TARGET libpipewire-0.3)
 pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavcodec libavutil libswscale)
+pkg_check_modules(QRENCODE REQUIRED IMPORTED_TARGET libqrencode)
 
 set(REPO "${CMAKE_CURRENT_SOURCE_DIR}/..")
 set(MOBILE "${REPO}/mobile/android/app/src/main/cpp")
 add_executable(osmium
     main.cpp
+    AccountApi.cpp
     DesktopShell.cpp
     DesktopShell.qrc
+    EmailLoginDialog.cpp
+    OAuthLoginDialog.cpp
+    QrLoginDialog.cpp
     Signaling.cpp
     MediaSession.cpp
     ControllerView.cpp
@@ -35,7 +40,7 @@ target_include_directories(osmium PRIVATE
     compat "${MOBILE}" "${REPO}/native/osmium-engine/include")
 target_link_libraries(osmium PRIVATE
     Qt6::Widgets Qt6::Network Qt6::WebSockets Qt6::DBus
-    Threads::Threads MbedTLS::mbedcrypto PkgConfig::PIPEWIRE PkgConfig::FFMPEG)
+    Threads::Threads MbedTLS::mbedcrypto PkgConfig::PIPEWIRE PkgConfig::FFMPEG PkgConfig::QRENCODE)
 
 include(GNUInstallDirs)
 install(TARGETS osmium RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

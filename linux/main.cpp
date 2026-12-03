@@ -26,9 +26,12 @@
 
 #include "ControllerView.h"
 #include "DesktopShell.h"
+#include "EmailLoginDialog.h"
 #include "MediaSession.h"
 #include "MobileCrypto.h"
+#include "OAuthLoginDialog.h"
 #include "PortalSession.h"
+#include "QrLoginDialog.h"
 #include "Signaling.h"
 
 using namespace osmium::mobile;
@@ -72,7 +75,8 @@ QString newAccessCode()
 class OsmiumWindow final : public DesktopShell
 {
 public:
-    explicit OsmiumWindow(const QUrl& endpoint) : DesktopShell(endpoint), signal_(endpoint), portal_(this)
+    explicit OsmiumWindow(const QUrl& endpoint, bool openAccount = false)
+        : DesktopShell(endpoint), signal_(endpoint), portal_(this)
     {
         QSettings settings;
         allowInput_->setChecked(settings.value(QStringLiteral("ui/allowInput"), true).toBool());
@@ -95,6 +99,9 @@ public:
         connect(&signal_, &Signaling::messageReceived, this, [this](const auto& message) { receive(message); });
         connect(&signal_, &Signaling::loginFailed, this, [this](const auto& message) { postStatus(message); });
         connect(loginButton_, &QPushButton::clicked, this, [this] { login(); });
+        connect(qrLoginButton_, &QPushButton::clicked, this, [this] { openLogin<QrLoginDialog>(); });
+        connect(emailLoginButton_, &QPushButton::clicked, this, [this] { openLogin<EmailLoginDialog>(); });
+        connect(oauthLoginButton_, &QPushButton::clicked, this, [this] { openLogin<OAuthLoginDialog>(); });
         connect(loginKey_, &QLineEdit::returnPressed, this, [this] {
             if (loginButton_->isEnabled()) login();
         });
@@ -165,11 +172,13 @@ public:
             });
         });
         updateScreens();
+        if (openAccount) showPage(Account);
         signal_.start();
     }
 
     ~OsmiumWindow() override
     {
+        if (accountDialog_) delete accountDialog_.data();
         closeSharing();
         media_.reset();
         view_.reset();
@@ -208,12 +217,14 @@ private:
         networkStatus_->setText(online ? tr("信令已连接") : tr("正在连接信令服务…"));
         reconnectAction_->setEnabled(!attempt_ && !sharingRequested_);
         loginPrompt_->setVisible(!signal_.canControl());
-        const bool accountReady = online && !attempt_ && !signal_.loggingIn();
-        loginButton_->setText(authenticated ? tr("退出登录") : tr("登录"));
+        const bool accountReady = online && !sharingRequested_ && !attempt_ && !signal_.loggingIn() && !accountDialog_;
+        loginButton_->setText(authenticated ? tr("退出登录") : tr("使用密钥登录"));
         loginButton_->setEnabled(accountReady);
         loginKey_->setEnabled(accountReady && !authenticated);
+        for (auto* method : {qrLoginButton_, emailLoginButton_, oauthLoginButton_})
+            method->setEnabled(accountReady && !authenticated);
         accountState_->setText(authenticated ? tr("已登录，可以发起远程控制。") :
-            !online ? tr("正在连接信令服务…") : tr("使用登录密钥登录后，即可控制远程设备。"));
+            !online ? tr("正在连接信令服务…") : tr("登录 Osmium 账户后，即可发起远程控制。"));
         deviceLabel_->setText(displayId(signal_.deviceId()));
         refreshAccessCode();
         allowInput_->setEnabled(!sharingRequested_ && !attempt_);
@@ -286,6 +297,27 @@ private:
         signal_.loginWithKey(key);
     }
 
+    template<typename Dialog>
+    void openLogin()
+    {
+        if (accountDialog_ || !signal_.registered() || signal_.loggingIn() ||
+            signal_.authenticated() || sharingRequested_ || attempt_) return;
+        const auto device = signal_.deviceId();
+        auto* dialog = new Dialog(signal_.accountApi(), signal_.accountIdentity(), this);
+        accountDialog_ = dialog;
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        connect(dialog, &Dialog::sessionReady, this, [this, device](const QJsonObject& data) {
+            postStatus(tr("正在确认账户登录…"));
+            signal_.adoptAccountSession(data, device);
+        });
+        connect(dialog, &QDialog::finished, this, [this] {
+            accountDialog_.clear();
+            refresh();
+        });
+        refresh();
+        dialog->open();
+    }
+
     void toggleShare()
     {
         if (sharingRequested_) {
@@ -317,7 +349,7 @@ private:
     {
         if (!signal_.canControl()) {
             showPage(Account);
-            loginKey_->setFocus();
+            qrLoginButton_->setFocus();
             return;
         }
         const auto peer = deviceNumber(target_->text());
@@ -644,6 +676,7 @@ private:
     std::unique_ptr<ControllerView> view_;
     std::unique_ptr<MediaSession> media_;
     QPointer<QMessageBox> approvalDialog_;
+    QPointer<QDialog> accountDialog_;
     bool accountWasAuthenticated_ = false;
     QString accessCode_;
     uint32_t nodeId_ = 0;
@@ -665,7 +698,9 @@ int main(int argc, char** argv)
     parser.addVersionOption();
     QCommandLineOption server(QStringLiteral("server"), QObject::tr("Osmium TLS 信令服务器"), QStringLiteral("URL"),
                               QStringLiteral("wss://osmium.fufu.skin"));
+    QCommandLineOption account(QStringLiteral("account"), QObject::tr("打开账户管理"));
     parser.addOption(server);
+    parser.addOption(account);
     parser.process(app);
     const QUrl endpoint(parser.value(server));
     if (!endpoint.isValid() || endpoint.scheme() != "wss" || endpoint.host().isEmpty() ||
@@ -673,7 +708,7 @@ int main(int argc, char** argv)
         qCritical("Expected a wss:// Osmium signaling URL");
         return 2;
     }
-    OsmiumWindow window(endpoint);
+    OsmiumWindow window(endpoint, parser.isSet(account));
     window.show();
     return app.exec();
 }

@@ -37,7 +37,7 @@ bool validId(const QString& value)
 }
 
 Signaling::Signaling(const QUrl& endpoint, QObject* parent)
-    : QObject(parent), endpoint_(endpoint),
+    : QObject(parent), endpoint_(endpoint), accountApi_(endpoint),
       instanceId_(QUuid::createUuid().toString(QUuid::WithoutBraces)),
       deviceName_(QSysInfo::machineHostName().left(64))
 {
@@ -60,6 +60,12 @@ Signaling::Signaling(const QUrl& endpoint, QObject* parent)
     reconnect_.setSingleShot(true);
     reconnect_.setInterval(3000);
     heartbeat_.setInterval(5000);
+    loginConfirmation_.setSingleShot(true);
+    loginConfirmation_.setInterval(12000);
+    connect(&loginConfirmation_, &QTimer::timeout, this, [this] {
+        logout();
+        emit loginFailed(tr("信令服务未确认登录，请重试。"));
+    });
     connect(&socket_, &QWebSocket::connected, this, &Signaling::registerDevice);
     connect(&socket_, &QWebSocket::textMessageReceived, this, &Signaling::receive);
     connect(&socket_, &QWebSocket::disconnected, this, [this] {
@@ -93,6 +99,7 @@ void Signaling::stop()
     running_ = false;
     reconnect_.stop();
     heartbeat_.stop();
+    loginConfirmation_.stop();
     socket_.close();
 }
 
@@ -165,6 +172,7 @@ void Signaling::receive(const QString& text)
         registered_ = true;
         guestController_ = message["guestControllerEnabled"].toBool();
         authenticated_ = message["accountAuthenticated"].toBool();
+        finishAccountAuthentication();
         publishStatus();
         emit statusChanged();
         return;
@@ -176,12 +184,7 @@ void Signaling::receive(const QString& text)
     }
     if (type == "auth_updated") {
         authenticated_ = message["accountAuthenticated"].toBool();
-        if (awaitingLogin_ && !authenticated_) {
-            token_.clear();
-            accountName_.clear();
-            emit loginFailed(tr("信令服务未接受登录，请重试。"));
-        }
-        awaitingLogin_ = false;
+        finishAccountAuthentication();
         emit statusChanged();
         return;
     }
@@ -202,49 +205,75 @@ void Signaling::publishStatus()
     });
 }
 
+QJsonObject Signaling::accountIdentity() const
+{
+    return {{"device_id", deviceId_}, {"device_secret", deviceSecret_}, {"device_name", deviceName_},
+            {"os_version", "Linux " + QSysInfo::kernelVersion()}};
+}
+
 void Signaling::loginWithKey(const QString& key)
 {
-    if (!registered_ || loggingIn_ || awaitingLogin_ || key.isEmpty() || endpoint_.scheme() != "wss")
-        return;
-    QUrl url(endpoint_);
-    url.setScheme(QStringLiteral("https"));
-    url.setPath(QStringLiteral("/api/auth/login/key"));
-    url.setQuery(QString());
-    QNetworkRequest request(url);
-    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-    request.setHeader(QNetworkRequest::UserAgentHeader, "Osmium-Linux/1.3.0.0");
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    request.setTransferTimeout(15000);
+    if (!registered_ || loggingIn() || key.isEmpty()) return;
     const auto identity = deviceId_;
-    const auto payload = QJsonDocument(QJsonObject{
-        {"login_key", key}, {"device_id", identity}, {"device_secret", deviceSecret_},
-        {"device_name", deviceName_}, {"os_version", "Linux " + QSysInfo::kernelVersion()},
-    }).toJson(QJsonDocument::Compact);
-    auto* reply = network_.post(request, payload);
+    auto payload = accountIdentity();
+    payload["login_key"] = key;
+    auto* reply = accountApi_.post(accountApi_.sameOrigin("/api/auth/login/key"), payload);
+    if (!reply) return;
     loggingIn_ = true;
     emit statusChanged();
     connect(reply, &QNetworkReply::finished, this, [this, reply, identity] {
-        const auto result = QJsonDocument::fromJson(reply->read(65536)).object();
+        const auto result = QJsonDocument::fromJson(reply->read(AccountApi::maxResponseBytes)).object();
         const auto data = result["data"].toObject();
-        const auto login = data["ltoken"].toString();
-        if (!registered_ || deviceId_ != identity || reply->error() != QNetworkReply::NoError || login.isEmpty()) {
+        const auto success = reply->error() == QNetworkReply::NoError && !data["ltoken"].toString().isEmpty();
+        reply->deleteLater();
+        loggingIn_ = false;
+        if (success) {
+            adoptAccountSession(data, identity);
+        } else {
             const auto detail = result["message"].toString().left(300);
             emit loginFailed(detail.isEmpty() ? tr("登录失败，请检查登录密钥后重试。") : detail);
-        } else {
-            token_ = login;
-            accountName_ = data["username"].toString().simplified().left(64);
-            awaitingLogin_ = true;
-            send({{"type", "auth_update"}, {"ltoken", token_}});
-            QTimer::singleShot(6000, this, [this] {
-                if (!awaitingLogin_) return;
-                awaitingLogin_ = false;
-                emit statusChanged();
-            });
+            emit statusChanged();
         }
-        loggingIn_ = false;
-        reply->deleteLater();
-        emit statusChanged();
     });
+}
+
+void Signaling::adoptAccountSession(const QJsonObject& data, const QString& requestDeviceId)
+{
+    const auto token = data["ltoken"].toString();
+    if (requestDeviceId != deviceId_ || token.isEmpty() || token.size() > 8192) {
+        emit loginFailed(tr("登录会话已失效，请重新登录。"));
+        emit statusChanged();
+        return;
+    }
+
+    const auto assigned = data["device_id"].toString();
+    const bool deviceChanged = validId(assigned) && assigned != deviceId_;
+    if (deviceChanged) {
+        deviceId_ = assigned;
+        if (!saveIdentity()) qWarning("Osmium could not save the reassigned device identity");
+    }
+    token_ = token;
+    accountName_ = data["username"].toString().simplified().left(64);
+    awaitingLogin_ = true;
+    loginConfirmation_.start();
+    if (deviceChanged || !registered_) {
+        retryNow();
+    } else {
+        send({{"type", "auth_update"}, {"ltoken", token_}});
+    }
+    emit statusChanged();
+}
+
+void Signaling::finishAccountAuthentication()
+{
+    if (!awaitingLogin_) return;
+    awaitingLogin_ = false;
+    loginConfirmation_.stop();
+    if (!authenticated_) {
+        token_.clear();
+        accountName_.clear();
+        emit loginFailed(tr("信令服务未接受登录，请重试。"));
+    }
 }
 
 void Signaling::logout()
@@ -252,6 +281,7 @@ void Signaling::logout()
     token_.clear();
     accountName_.clear();
     authenticated_ = awaitingLogin_ = false;
+    loginConfirmation_.stop();
     send({{"type", "auth_update"}, {"ltoken", ""}});
     emit statusChanged();
 }
