@@ -7,6 +7,13 @@ project="$platform/build/flutter-project"
 game=${OSMIUM_LINUX_GAME:-0}
 if [[ $game == 1 ]]; then
   project="$platform/build/flutter-project-game"
+  # CMake caches the flags at configure time. Keep distribution and test trees separate.
+  if [[ $(uname -m) == x86_64 && ${OSMIUM_GAME_CPU:-znver4} == znver4 ]]; then
+    project="$platform/build/flutter-project-game-znver4"
+    export CFLAGS="${CFLAGS:-} -march=znver4"
+    export CXXFLAGS="${CXXFLAGS:-} -march=znver4"
+    export RUSTFLAGS="${RUSTFLAGS:-} -Ctarget-cpu=znver4"
+  fi
 fi
 
 mkdir -p -- "$project/linux/flutter"

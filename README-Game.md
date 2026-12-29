@@ -34,7 +34,7 @@ dotnet build src/Osmium.App/Osmium.App.csproj -c Release -r win-x64 -p:Platform=
 
 ## Arch Linux x86_64
 
-已配置 aleafy 源的电脑可执行 `sudo pacman -Syu osmium-game`。在应用菜单打开 **Osmium Game**，或运行 `osmium-game`。原版与游戏版分开保存设备信息和设置。登录凭据使用桌面环境的密钥环，请先解锁。
+aleafy 源分发的 x86_64 包面向 AMD Zen 4（`znver4`）。在支持该指令集且已配置 aleafy 源的电脑上执行 `sudo pacman -Syu osmium-game`。在应用菜单打开 **Osmium Game**，或运行 `osmium-game`。原版与游戏版分开保存设备信息和设置。登录凭据使用桌面环境的密钥环，请先解锁。
 
 Linux 版默认启用游戏优化。主机依据往返延迟和丢包调整码率，网络好转后逐步恢复。主控会更早请求缺失的关键帧分片，画面排队时优先显示最新解码帧。Windows 的手动档位和详细性能面板仅在 Windows 版提供。
 
@@ -48,3 +48,5 @@ bash linux/flutter.sh build linux --release --no-pub
 cd linux/arch
 makepkg --cleanbuild
 ```
+
+x86_64 发行构建默认给 C/C++ 和 Rust 组件指定 `znver4`。在其他 CPU 上做功能测试时，先设置 `export OSMIUM_GAME_CPU=generic`，再运行上述两条 Flutter 命令。通用构建保存在单独目录，PKGBUILD 仅读取 Zen 4 构建。

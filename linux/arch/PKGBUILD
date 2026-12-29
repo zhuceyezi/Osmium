@@ -1,8 +1,8 @@
 # Package a release bundle produced by OSMIUM_LINUX_GAME=1 bash linux/flutter.sh.
 pkgname=osmium-game
-pkgver=${OSMIUM_GAME_VERSION:-1.4.1}
+pkgver=${OSMIUM_GAME_VERSION:-1.4.1.znver4}
 pkgrel=${OSMIUM_GAME_RELEASE:-1}
-pkgdesc="Osmium remote desktop with low-latency game streaming"
+pkgdesc="Osmium remote desktop with low-latency game streaming (AMD Zen 4, znver4)"
 arch=('x86_64')
 url='https://github.com/OsmiumRemote/Osmium'
 license=('Apache-2.0')
@@ -17,7 +17,7 @@ options=('!strip' '!debug')
 
 package() {
   local root=${OSMIUM_GAME_ROOT:-"$startdir/../.."}
-  local bundle="$root/linux/build/flutter-project-game/build/linux/x64/release/bundle"
+  local bundle="$root/linux/build/flutter-project-game-znver4/build/linux/x64/release/bundle"
   local app="$pkgdir/usr/lib/$pkgname"
   local licenses="$pkgdir/usr/share/licenses/$pkgname"
   local required
