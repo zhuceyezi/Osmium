@@ -50,7 +50,12 @@ class OsmiumPage extends StatelessWidget {
       children: [
         if (title.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+            padding: const EdgeInsets.fromLTRB(
+              24,
+              isLinuxGame ? 22 : 16,
+              24,
+              0,
+            ),
             child: frame(
               Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -125,11 +130,15 @@ class OsmiumTabs extends StatelessWidget {
                         label,
                         style: TextStyle(
                           fontSize: 14,
-                          fontWeight: i == selected
+                          fontWeight: isLinuxGame
+                              ? FontWeight.w500
+                              : i == selected
                               ? FontWeight.w600
                               : FontWeight.w400,
                           color: i == selected
-                              ? null
+                              ? (isLinuxGame
+                                    ? OsmiumMacTheme.brand(context)
+                                    : null)
                               : OsmiumMacTheme.secondaryText(context),
                         ),
                       ),
@@ -137,7 +146,7 @@ class OsmiumTabs extends StatelessWidget {
                         Positioned(
                           bottom: 1,
                           child: Container(
-                            width: 18,
+                            width: isLinuxGame ? 24 : 18,
                             height: 3,
                             decoration: BoxDecoration(
                               color: OsmiumMacTheme.brand(context),

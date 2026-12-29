@@ -55,6 +55,7 @@ class DeviceHeader extends StatelessWidget {
           StatusPill(label: label, color: color),
           Flexible(
             flex: 2,
+            fit: isLinuxGame ? FlexFit.tight : FlexFit.loose,
             child: OsmiumText(
               name,
               maxLines: 1,
@@ -106,6 +107,7 @@ class DeviceHero extends StatefulWidget {
     required this.more,
     this.wallpaperBytes,
     this.wallpaperAction,
+    this.dockFirst = false,
     this.overlayTitle,
     this.overlaySince,
   });
@@ -113,6 +115,7 @@ class DeviceHero extends StatefulWidget {
   final String? wallpaper;
   final Uint8List? wallpaperBytes;
   final DockAction? wallpaperAction;
+  final bool dockFirst;
   final String? overlayTitle;
   final DateTime? overlaySince;
   final List<DockAction> actions;
@@ -218,117 +221,127 @@ class _DeviceHeroState extends State<DeviceHero> {
         border: Border.all(color: OsmiumMacTheme.cardStroke(context)),
       ),
       child: Column(
+        // A wallpaper may arrive after the first frame. Keep the dock anchored.
+        verticalDirection: widget.dockFirst
+            ? VerticalDirection.up
+            : VerticalDirection.down,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SizedBox(
-            height: 240,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [
-                        brand.withValues(alpha: 0.28),
-                        brand.withValues(alpha: 0.06),
-                      ],
+          if (!widget.dockFirst ||
+              wallpaperImage != null ||
+              widget.overlayTitle != null ||
+              action != null)
+            SizedBox(
+              height: widget.dockFirst ? 174 : 240,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          brand.withValues(alpha: 0.28),
+                          brand.withValues(alpha: 0.06),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-                ?wallpaperImage,
-                if (widget.overlayTitle != null && !_wallpaperHovered)
-                  ColoredBox(
-                    color: const Color(0x59000000),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      spacing: 6,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 24),
-                          child: OsmiumText(
-                            widget.overlayTitle!,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              color: Color(0xFFFFFFFF),
-                              fontSize: 22,
-                              fontWeight: FontWeight.w600,
+                  ?wallpaperImage,
+                  if (widget.overlayTitle != null && !_wallpaperHovered)
+                    ColoredBox(
+                      color: const Color(0x59000000),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        spacing: 6,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 24),
+                            child: OsmiumText(
+                              widget.overlayTitle!,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: Color(0xFFFFFFFF),
+                                fontSize: 22,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
-                        ),
-                        _Elapsed(since: widget.overlaySince ?? DateTime.now()),
-                      ],
-                    ),
-                  ),
-                if (_wallpaperHovered && action != null) ...[
-                  ClipRect(
-                    child: ShaderMask(
-                      blendMode: BlendMode.dstIn,
-                      shaderCallback: (bounds) => const LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        stops: [0.28, 0.52, 1],
-                        colors: [
-                          Color(0x00FFFFFF),
-                          Color(0xC0FFFFFF),
-                          Color(0xE6FFFFFF),
+                          _Elapsed(
+                            since: widget.overlaySince ?? DateTime.now(),
+                          ),
                         ],
-                      ).createShader(bounds),
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          if (wallpaperImage != null)
-                            ImageFiltered(
-                              imageFilter: ImageFilter.blur(
-                                sigmaX: 12,
-                                sigmaY: 12,
-                                tileMode: TileMode.clamp,
+                      ),
+                    ),
+                  if (_wallpaperHovered && action != null) ...[
+                    ClipRect(
+                      child: ShaderMask(
+                        blendMode: BlendMode.dstIn,
+                        shaderCallback: (bounds) => const LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          stops: [0.28, 0.52, 1],
+                          colors: [
+                            Color(0x00FFFFFF),
+                            Color(0xC0FFFFFF),
+                            Color(0xE6FFFFFF),
+                          ],
+                        ).createShader(bounds),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (wallpaperImage != null)
+                              ImageFiltered(
+                                imageFilter: ImageFilter.blur(
+                                  sigmaX: 12,
+                                  sigmaY: 12,
+                                  tileMode: TileMode.clamp,
+                                ),
+                                child: wallpaperImage,
                               ),
-                              child: wallpaperImage,
-                            ),
-                          const ColoredBox(color: Color(0xAE161D25)),
-                        ],
-                      ),
-                    ),
-                  ),
-                  Center(
-                    child: ExcludeSemantics(
-                      child: OsmiumText(
-                        action.label,
-                        style: const TextStyle(
-                          color: Color(0xFFFFFFFF),
-                          fontSize: 23,
-                          fontWeight: FontWeight.w600,
+                            const ColoredBox(color: Color(0xAE161D25)),
+                          ],
                         ),
                       ),
                     ),
-                  ),
+                    Center(
+                      child: ExcludeSemantics(
+                        child: OsmiumText(
+                          action.label,
+                          style: const TextStyle(
+                            color: Color(0xFFFFFFFF),
+                            fontSize: 23,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (action != null && action.onPressed != null)
+                    Semantics(
+                      label: action.label,
+                      button: true,
+                      onTap: action.onPressed,
+                      child: GlassFocus(
+                        onActivate: action.onPressed,
+                        child: MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          onEnter: (_) =>
+                              setState(() => _wallpaperHovered = true),
+                          onExit: (_) =>
+                              setState(() => _wallpaperHovered = false),
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            excludeFromSemantics: true,
+                            onTap: action.onPressed,
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
-                if (action != null && action.onPressed != null)
-                  Semantics(
-                    label: action.label,
-                    button: true,
-                    onTap: action.onPressed,
-                    child: GlassFocus(
-                      onActivate: action.onPressed,
-                      child: MouseRegion(
-                        cursor: SystemMouseCursors.click,
-                        onEnter: (_) =>
-                            setState(() => _wallpaperHovered = true),
-                        onExit: (_) =>
-                            setState(() => _wallpaperHovered = false),
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          excludeFromSemantics: true,
-                          onTap: action.onPressed,
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
+              ),
             ),
-          ),
           LayoutBuilder(
             builder: (context, constraints) {
               final rows = _dockRows(
@@ -348,7 +361,9 @@ class _DeviceHeroState extends State<DeviceHero> {
                     Container(
                       height: height,
                       decoration: BoxDecoration(
-                        border: Border(top: BorderSide(color: divider)),
+                        border: widget.dockFirst && row == rows.first
+                            ? null
+                            : Border(top: BorderSide(color: divider)),
                       ),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -88,7 +88,11 @@ class OsmiumButton extends StatelessWidget {
                 child: IconTheme.merge(
                   data: IconThemeData(color: fg),
                   child: DefaultTextStyle.merge(
-                    style: TextStyle(color: fg, fontSize: compact ? 13 : 14),
+                    style: TextStyle(
+                      color: fg,
+                      fontSize: compact ? 13 : 14,
+                      fontWeight: isLinuxGame ? FontWeight.w500 : null,
+                    ),
                     child: child,
                   ),
                 ),
@@ -177,7 +181,7 @@ class OsmiumToolbarButton extends StatelessWidget {
 
 /// Shared control height so fields and buttons in one row line up (Windows
 /// uses 36–38 for inputs and their action buttons).
-const double kOsmiumControlHeight = 36;
+const double kOsmiumControlHeight = isLinuxGame ? 38 : 36;
 
 /// Single-line text field at [kOsmiumControlHeight], with an optional
 /// show/hide toggle for secrets.
@@ -185,6 +189,7 @@ class OsmiumField extends StatefulWidget {
   const OsmiumField({
     super.key,
     this.controller,
+    this.focusNode,
     this.placeholder,
     this.onSubmitted,
     this.onChanged,
@@ -195,6 +200,7 @@ class OsmiumField extends StatefulWidget {
   });
 
   final TextEditingController? controller;
+  final FocusNode? focusNode;
   final String? placeholder;
   final ValueChanged<String>? onSubmitted;
   final ValueChanged<String>? onChanged;
@@ -208,18 +214,32 @@ class OsmiumField extends StatefulWidget {
 }
 
 class _OsmiumFieldState extends State<OsmiumField> {
-  final _focus = FocusNode();
+  final _internalFocus = FocusNode();
+  FocusNode get _focus => widget.focusNode ?? _internalFocus;
   late bool _obscure = widget.secret;
+
+  void _focusChanged() => setState(() {});
+  void _toggleVisibility() => setState(() => _obscure = !_obscure);
 
   @override
   void initState() {
     super.initState();
-    _focus.addListener(() => setState(() {}));
+    _focus.addListener(_focusChanged);
+  }
+
+  @override
+  void didUpdateWidget(OsmiumField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      (oldWidget.focusNode ?? _internalFocus).removeListener(_focusChanged);
+      _focus.addListener(_focusChanged);
+    }
   }
 
   @override
   void dispose() {
-    _focus.dispose();
+    _focus.removeListener(_focusChanged);
+    _internalFocus.dispose();
     super.dispose();
   }
 
@@ -233,7 +253,9 @@ class _OsmiumFieldState extends State<OsmiumField> {
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: OsmiumMacTheme.isDark(context)
-              ? const Color(0xff343434)
+              ? (isLinuxGame
+                    ? const Color(0xff22272e)
+                    : const Color(0xff343434))
               : const Color(0xffffffff),
           borderRadius: BorderRadius.circular(6),
           border: Border.all(
@@ -269,22 +291,37 @@ class _OsmiumFieldState extends State<OsmiumField> {
                     ? body
                     : body.copyWith(color: t.tertiaryLabel),
                 strutStyle: OsmiumTypography.strut(body),
-                placeholderStyle: body.copyWith(color: t.tertiaryLabel),
+                placeholderStyle: body.copyWith(
+                  color: isLinuxGame
+                      ? OsmiumMacTheme.tertiaryText(context)
+                      : t.tertiaryLabel,
+                ),
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 // Empty (non-null) decoration: a null one paints a grey band when disabled.
                 decoration: const BoxDecoration(),
               ),
             ),
             if (widget.secret)
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => setState(() => _obscure = !_obscure),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 9),
-                  child: Icon(
-                    _obscure ? CupertinoIcons.eye : CupertinoIcons.eye_slash,
-                    size: 15,
-                    color: t.secondaryLabel,
+              TextFieldTapRegion(
+                child: GlassFocus(
+                  onActivate: _toggleVisibility,
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _toggleVisibility,
+                      child: SizedBox(
+                        width: 34,
+                        height: 32,
+                        child: Icon(
+                          _obscure
+                              ? CupertinoIcons.eye
+                              : CupertinoIcons.eye_slash,
+                          size: 16,
+                          color: t.secondaryLabel,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -315,6 +352,15 @@ class OsmiumCard extends StatelessWidget {
         color: OsmiumMacTheme.cardFill(context),
         borderRadius: BorderRadius.circular(OsmiumMacTheme.cardRadius),
         border: Border.all(color: OsmiumMacTheme.cardStroke(context)),
+        boxShadow: isLinuxGame
+            ? const [
+                BoxShadow(
+                  offset: Offset(0, 2),
+                  blurRadius: 6,
+                  color: Color(0x08304765),
+                ),
+              ]
+            : null,
       ),
       child: Padding(padding: padding, child: child),
     );
@@ -405,7 +451,14 @@ class SettingsRow extends StatelessWidget {
         child: Row(
           children: [
             if (icon != null) ...[
-              SizedBox(width: 28, child: MacosIcon(icon, size: 20)),
+              SizedBox(
+                width: 28,
+                child: MacosIcon(
+                  icon,
+                  size: 20,
+                  color: isLinuxGame ? OsmiumMacTheme.brand(context) : null,
+                ),
+              ),
               const SizedBox(width: 14),
             ],
             Expanded(
@@ -427,6 +480,7 @@ class SettingsRow extends StatelessWidget {
                       child: OsmiumText(
                         caption!,
                         style: theme.typography.footnote.copyWith(
+                          fontSize: isLinuxGame ? 12 : null,
                           color: OsmiumMacTheme.secondaryText(context),
                         ),
                       ),

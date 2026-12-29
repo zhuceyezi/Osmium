@@ -22,6 +22,7 @@ import '../widgets/osmium_card.dart';
 import '../widgets/osmium_dialogs.dart';
 import '../widgets/osmium_page.dart';
 import 'device_hero.dart';
+import 'local_access_card.dart';
 import 'device_annotations.dart';
 
 /// Mirrors the Windows RemoteHomePage: header, wallpaper hero with the host
@@ -125,7 +126,7 @@ class _LocalDevicePageState extends ConsumerState<LocalDevicePage> {
           listenable: host,
           builder: (context, _) => DeviceHeader(
             name: app.initialized ? app.identity.deviceName : '—',
-            subtitle: app.initialized
+            subtitle: app.initialized && !isLinuxGame
                 ? DeviceIdentity.formatDeviceId(app.identity.deviceId)
                 : null,
             online: app.signalingState == SignalingConnectionState.connected,
@@ -167,11 +168,13 @@ class _LocalDevicePageState extends ConsumerState<LocalDevicePage> {
             ],
           ),
         ),
+        if (isLinuxGame) LocalAccessCard(app: app),
         FutureBuilder(
           future: _wallpaper,
           builder: (context, wallpaper) => ListenableBuilder(
             listenable: host,
             builder: (context, _) => DeviceHero(
+              dockFirst: isLinuxGame,
               wallpaper: wallpaper.data?.$1,
               wallpaperBytes: wallpaper.data?.$2,
               overlayTitle: switch (host.controllerRequest) {
@@ -352,21 +355,22 @@ class _LocalDevicePageState extends ConsumerState<LocalDevicePage> {
             );
           },
         ),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 10,
-          children: [
-            OsmiumText(
-              context.l10n.quickLaunch,
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
-            ),
-            _DashedShortcut(
-              icon: CupertinoIcons.plus_circle,
-              label: context.l10n.startRemoteAssist,
-              onTap: assist,
-            ),
-          ],
-        ),
+        if (!isLinuxGame)
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 10,
+            children: [
+              OsmiumText(
+                context.l10n.quickLaunch,
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+              ),
+              _DashedShortcut(
+                icon: CupertinoIcons.plus_circle,
+                label: context.l10n.startRemoteAssist,
+                onTap: assist,
+              ),
+            ],
+          ),
       ],
     );
   }

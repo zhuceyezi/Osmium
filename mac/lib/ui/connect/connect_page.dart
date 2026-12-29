@@ -8,6 +8,7 @@ import '../../core/strings.dart';
 import '../theme/osmium_typography.dart';
 import '../../core/models/device_identity.dart';
 import '../../services/session/remote_session_controller.dart';
+import '../../services/signaling/signaling_client.dart';
 import '../../state/app_controller.dart';
 import '../devices/local_access_card.dart';
 import '../shell/shell_scope.dart';
@@ -29,6 +30,7 @@ class ConnectPage extends ConsumerStatefulWidget {
 class _ConnectPageState extends ConsumerState<ConnectPage> {
   final _id = TextEditingController();
   final _code = TextEditingController();
+  final _codeFocus = FocusNode();
   String? _error;
   String? _resumeViewOnly;
 
@@ -36,6 +38,7 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
   void dispose() {
     _id.dispose();
     _code.dispose();
+    _codeFocus.dispose();
     super.dispose();
   }
 
@@ -46,7 +49,9 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
     final app = ref.read(appControllerProvider);
     final account = app.accountService;
     final peer = hint.peer;
-    if (peer == null && hint.owner != SessionHint.scope(account.session?.userId, account.apiBaseUrl)) {
+    if (peer == null &&
+        hint.owner !=
+            SessionHint.scope(account.session?.userId, account.apiBaseUrl)) {
       return;
     }
     setState(() => _interrupted = null);
@@ -58,15 +63,36 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
         _resumeViewOnly = hint.viewOnly ? hint.target : null;
         _error = appStrings.resumeEnterCode;
       });
+      if (isLinuxGame) _codeFocus.requestFocus();
       return;
     }
-    ShellScope.of(context).openSession(SessionConnectRequest(
-      targetDeviceId: hint.target,
-      targetDeviceName: peer?.name ?? device!.displayName,
-      sameAccount: device != null,
-      viewOnly: hint.viewOnly || device?.requiresViewOnly == true,
-      lanPeer: peer,
-    ));
+    ShellScope.of(context).openSession(
+      SessionConnectRequest(
+        targetDeviceId: hint.target,
+        targetDeviceName: peer?.name ?? device!.displayName,
+        sameAccount: device != null,
+        viewOnly: hint.viewOnly || device?.requiresViewOnly == true,
+        lanPeer: peer,
+      ),
+    );
+  }
+
+  void _submitId(String text) {
+    final id = DeviceIdentity.normalizeDeviceId(text);
+    final app = ref.read(appControllerProvider);
+    if (isLinuxGame &&
+        id.length == 9 &&
+        id != app.identity.deviceId &&
+        _code.text.isEmpty &&
+        app.findAccountDevice(id) == null) {
+      _codeFocus.requestFocus();
+      return;
+    }
+    _connect();
+  }
+
+  void _clearError(String _) {
+    if (isLinuxGame && _error != null) setState(() => _error = null);
   }
 
   void _connect() {
@@ -85,6 +111,7 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
     }
     if (code.isEmpty && peer == null) {
       setState(() => _error = appStrings.accessCode);
+      if (isLinuxGame) _codeFocus.requestFocus();
       return;
     }
     setState(() => _error = null);
@@ -104,18 +131,40 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
   Widget build(BuildContext context) {
     final app = ref.watch(appControllerProvider);
     final account = app.accountService;
-    final scope = SessionHint.scope(account.session?.userId, account.apiBaseUrl);
+    final scope = SessionHint.scope(
+      account.session?.userId,
+      account.apiBaseUrl,
+    );
     if (scope != _scope) {
       _scope = scope;
       _interrupted = SessionHint.previous(scope);
     }
     final label = TextStyle(
-      fontSize: 12,
+      fontSize: isLinuxGame ? 13 : 12,
       color: OsmiumMacTheme.secondaryText(context),
     );
     final hostControlled = app.host.streaming;
+    final (status, statusColor) = switch (app.signalingState) {
+      SignalingConnectionState.connected => (
+        context.l10n.online,
+        OsmiumMacTheme.isDark(context)
+            ? const Color(0xFF79DB9C)
+            : const Color(0xFF11743D),
+      ),
+      SignalingConnectionState.connecting => (
+        context.l10n.connectingLabel,
+        OsmiumMacTheme.brand(context),
+      ),
+      SignalingConnectionState.disconnected => (
+        context.l10n.offline,
+        OsmiumMacTheme.secondaryText(context),
+      ),
+    };
     return OsmiumPage(
-      title: context.l10n.connectDevice,
+      title: isLinuxGame
+          ? context.l10n.remoteAssist
+          : context.l10n.connectDevice,
+      actions: [if (isLinuxGame) StatusPill(label: status, color: statusColor)],
       children: [
         LocalAccessCard(app: app),
         OsmiumCard(
@@ -125,20 +174,47 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
             spacing: 14,
             children: [
               Row(
-                spacing: 6,
+                spacing: isLinuxGame ? 10 : 6,
                 children: [
+                  if (isLinuxGame)
+                    Icon(
+                      CupertinoIcons.arrow_up_right_square,
+                      size: 20,
+                      color: OsmiumMacTheme.brand(context),
+                    ),
                   Expanded(
                     child: OsmiumText(
                       context.l10n.controlPartnerDevice,
-                      style: TextStyle(
-                        fontSize: 15,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: isLinuxGame ? 17 : 15,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
-                  if (!app.isLoggedIn &&
+                  if (isLinuxGame && _error != null)
+                    Flexible(
+                      child: MacosTooltip(
+                        message: _error!,
+                        child: OsmiumText(
+                          _error!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: OsmiumMacTheme.controlledStatusColor(
+                              context,
+                            ),
+                          ),
+                        ),
+                      ),
+                    )
+                  else if (!app.isLoggedIn &&
                       !app.signaling.guestControllerEnabled) ...[
-                    OsmiumText(context.l10n.signInToInitiateRemoteControl, style: label),
+                    OsmiumText(
+                      context.l10n.signInToInitiateRemoteControl,
+                      style: label,
+                    ),
                     _Link(
                       context.l10n.signIn,
                       () =>
@@ -168,7 +244,8 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
                             ),
                             LengthLimitingTextInputFormatter(11),
                           ],
-                          onSubmitted: (_) => _connect(),
+                          onChanged: _clearError,
+                          onSubmitted: _submitId,
                         ),
                       ],
                     ),
@@ -182,31 +259,46 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
                         OsmiumText(context.l10n.accessCodeLabel, style: label),
                         OsmiumField(
                           controller: _code,
+                          focusNode: _codeFocus,
                           placeholder: context.l10n.accessCode,
                           secret: true,
+                          onChanged: _clearError,
                           onSubmitted: (_) => _connect(),
                         ),
                       ],
                     ),
                   ),
                   ConstrainedBox(
-                    constraints: const BoxConstraints(minWidth: 106),
+                    constraints: isLinuxGame
+                        ? const BoxConstraints.tightFor(
+                            width: 126,
+                            height: kOsmiumControlHeight,
+                          )
+                        : const BoxConstraints(minWidth: 106),
                     child: OsmiumButton(
                       controlSize: ControlSize.large,
                       onPressed: _connect,
-                      child: OsmiumText(context.l10n.connect),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 10,
+                        children: [
+                          OsmiumText(context.l10n.connect),
+                          if (isLinuxGame)
+                            const Icon(CupertinoIcons.arrow_right, size: 16),
+                        ],
+                      ),
                     ),
                   ),
                 ],
               ),
-              if (_error case final error?)
+              if (_error case final error? when !isLinuxGame)
                 OsmiumText(
                   error,
                   style: const TextStyle(color: OsmiumMacTheme.danger),
                 ),
               Container(
                 height: 1,
-                margin: const EdgeInsets.only(top: 4),
+                margin: const EdgeInsets.only(top: isLinuxGame ? 10 : 4),
                 color: OsmiumMacTheme.divider(context),
               ),
               Row(
@@ -214,8 +306,8 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
                   Expanded(
                     child: OsmiumText(
                       context.l10n.recentConnections,
-                      style: TextStyle(
-                        fontSize: 13,
+                      style: const TextStyle(
+                        fontSize: isLinuxGame ? 15 : 13,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -239,40 +331,87 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
                     ),
                 ],
               ),
-              if (_interrupted != null)
-                  FutureBuilder<SessionHint?>(
-                    future: _interrupted,
-                    builder: (context, snapshot) {
-                      final hint = snapshot.data;
-                      if (hint == null) return const SizedBox.shrink();
-                      final target = hint.peer?.name ?? DeviceIdentity.formatDeviceId(hint.target);
-                      return _Link(context.l10n.resumeConnectionTo(target), () => _restore(hint),
-                          icon: CupertinoIcons.arrow_clockwise);
-                    },
+              if (app.history.isEmpty && isLinuxGame)
+                SizedBox(
+                  height: 84,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    spacing: 8,
+                    children: [
+                      Icon(
+                        CupertinoIcons.clock,
+                        size: 24,
+                        color: OsmiumMacTheme.tertiaryText(context),
+                      ),
+                      OsmiumText(
+                        context.l10n.noRecentConnections,
+                        style: label,
+                      ),
+                    ],
                   ),
-              if (app.history.isEmpty)
+                )
+              else if (app.history.isEmpty)
                 OsmiumText(context.l10n.noRecentConnections, style: label)
               else
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: [
-                    for (final entry in app.history)
-                      _RecentTile(
-                        id: DeviceIdentity.formatDeviceId(entry.deviceId),
-                        name: entry.deviceName,
-                        onTap: () {
-                          _id.text = DeviceIdentity.formatDeviceId(
-                            entry.deviceId,
-                          );
-                          _code.clear();
-                          if (app.findAccountDevice(entry.deviceId) != null) {
-                            _connect();
-                          }
-                        },
-                        onRemove: () => app.removeHistoryEntry(entry.deviceId),
-                      ),
-                  ],
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    const gap = 12.0;
+                    final columns = (constraints.maxWidth / 216).floor().clamp(
+                      1,
+                      4,
+                    );
+                    final tileWidth =
+                        (constraints.maxWidth - gap * (columns - 1)) / columns;
+                    return Wrap(
+                      spacing: isLinuxGame ? gap : 10,
+                      runSpacing: 10,
+                      children: [
+                        for (final entry in app.history)
+                          _RecentTile(
+                            key: ValueKey(entry.deviceId),
+                            width: isLinuxGame ? tileWidth : 172,
+                            id: DeviceIdentity.formatDeviceId(entry.deviceId),
+                            name: entry.deviceName,
+                            onTap: () {
+                              _id.text = DeviceIdentity.formatDeviceId(
+                                entry.deviceId,
+                              );
+                              _code.clear();
+                              if (isLinuxGame) {
+                                setState(() {
+                                  _error = null;
+                                  _resumeViewOnly = null;
+                                });
+                              }
+                              if (app.findAccountDevice(entry.deviceId) !=
+                                  null) {
+                                _connect();
+                              } else if (isLinuxGame) {
+                                _codeFocus.requestFocus();
+                              }
+                            },
+                            onRemove: () =>
+                                app.removeHistoryEntry(entry.deviceId),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              if (_interrupted != null)
+                FutureBuilder<SessionHint?>(
+                  future: _interrupted,
+                  builder: (context, snapshot) {
+                    final hint = snapshot.data;
+                    if (hint == null) return const SizedBox.shrink();
+                    final target =
+                        hint.peer?.name ??
+                        DeviceIdentity.formatDeviceId(hint.target);
+                    return _Link(
+                      context.l10n.resumeConnectionTo(target),
+                      () => _restore(hint),
+                      icon: CupertinoIcons.arrow_clockwise,
+                    );
+                  },
                 ),
             ],
           ),
@@ -326,56 +465,96 @@ class _Link extends StatelessWidget {
   }
 }
 
-/// Windows recent-session chip: 172×36, icon, formatted ID, remove button.
-class _RecentTile extends StatelessWidget {
+/// Select a recent device by name or its formatted ID.
+class _RecentTile extends StatefulWidget {
   const _RecentTile({
+    super.key,
+    required this.width,
     required this.id,
     required this.name,
     required this.onTap,
     required this.onRemove,
   });
 
+  final double width;
   final String id;
   final String name;
   final VoidCallback onTap;
   final VoidCallback onRemove;
 
   @override
+  State<_RecentTile> createState() => _RecentTileState();
+}
+
+class _RecentTileState extends State<_RecentTile> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
     final secondary = OsmiumMacTheme.secondaryText(context);
+    final accent = OsmiumMacTheme.brand(context);
+    final showName =
+        isLinuxGame &&
+        widget.name.trim().isNotEmpty &&
+        widget.name.replaceAll(' ', '') != widget.id.replaceAll(' ', '');
     return MacosTooltip(
-      message: name,
+      message: widget.name.isEmpty ? widget.id : widget.name,
       child: GlassFocus(
-        onActivate: onTap,
+        onActivate: widget.onTap,
         child: MouseRegion(
           cursor: SystemMouseCursors.click,
+          onEnter: isLinuxGame ? (_) => setState(() => _hovered = true) : null,
+          onExit: isLinuxGame ? (_) => setState(() => _hovered = false) : null,
           child: GestureDetector(
-            onTap: onTap,
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
             child: Container(
-              width: 172,
-              height: 36,
+              width: widget.width,
+              height: isLinuxGame ? 60 : 36,
               padding: const EdgeInsets.only(left: 10, right: 4),
               decoration: BoxDecoration(
-                color: OsmiumMacTheme.cardFill(context),
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: OsmiumMacTheme.cardStroke(context)),
+                color: _hovered
+                    ? accent.withValues(alpha: 0.06)
+                    : OsmiumMacTheme.cardFill(context),
+                borderRadius: BorderRadius.circular(isLinuxGame ? 8 : 6),
+                border: Border.all(
+                  color: _hovered ? accent : OsmiumMacTheme.cardStroke(context),
+                ),
               ),
               child: Row(
                 spacing: 8,
                 children: [
                   MacosIcon(
                     CupertinoIcons.desktopcomputer,
-                    size: 15,
-                    color: secondary,
+                    size: isLinuxGame ? 19 : 15,
+                    color: isLinuxGame ? accent : secondary,
                   ),
                   Expanded(
-                    child: OsmiumText(
-                      id,
-                      maxLines: 1,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontFeatures: OsmiumMacTheme.tabular,
-                      ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 2,
+                      children: [
+                        if (showName)
+                          OsmiumText(
+                            widget.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        OsmiumText(
+                          widget.id,
+                          maxLines: 1,
+                          style: TextStyle(
+                            color: showName ? secondary : null,
+                            fontSize: showName ? 12 : 13,
+                            fontFeatures: OsmiumMacTheme.tabular,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   MacosIconButton(
@@ -389,7 +568,7 @@ class _RecentTile extends StatelessWidget {
                       height: 24,
                     ),
                     padding: EdgeInsets.zero,
-                    onPressed: onRemove,
+                    onPressed: widget.onRemove,
                   ),
                 ],
               ),

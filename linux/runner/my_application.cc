@@ -167,7 +167,12 @@ static void my_application_activate(GApplication* application) {
     gtk_window_set_title(window, kDisplayName);
   }
 
+#if defined(OSMIUM_LINUX_GAME)
+  gtk_window_set_default_size(window, 1120, 760);
+  gtk_widget_set_size_request(GTK_WIDGET(window), 860, 600);
+#else
   gtk_window_set_default_size(window, 1280, 720);
+#endif
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
 #if defined(__aarch64__)

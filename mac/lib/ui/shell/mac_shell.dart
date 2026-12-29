@@ -70,7 +70,9 @@ class MacShell extends ConsumerStatefulWidget {
 class _MacShellState extends ConsumerState<MacShell>
     with WidgetsBindingObserver {
   final ScrollController _sideScrollController = ScrollController();
-  ShellDestination _destination = ShellDestination.localDevice;
+  ShellDestination _destination = isLinuxGame
+      ? ShellDestination.connect
+      : ShellDestination.localDevice;
   late final FileTransferWindows _fileWindows;
   List<LanPeer> _lanPeers = const [];
   bool _sessionOpen = false;
@@ -606,151 +608,188 @@ class _MacShellState extends ConsumerState<MacShell>
                 ),
               ),
               Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const SizedBox(height: 44, child: _SidebarBrand()),
-              Expanded(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SizedBox(
-                      width: 218,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                            child: _SidebarList(
-                              showLocal: showLocal,
-                              lanPeers: _lanPeers,
-                              scrollController: _sideScrollController,
-                              peers: peers,
-                              destination: _destination,
-                              onSelect: _navigate,
-                            ),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                            child: _SidebarFooter(
-                              messageCenter: _messageCenter,
-                              destination: _destination,
-                              onSelect: _navigate,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Expanded(
-                      child: Container(
-                        clipBehavior: Clip.antiAlias,
-                        decoration: BoxDecoration(
-                          color: OsmiumMacTheme.isDark(context)
-                              ? const Color(0x08ffffff)
-                              : const Color(0x55ffffff),
-                          borderRadius: const BorderRadius.only(
-                            topLeft: Radius.circular(10),
-                          ),
-                          border: Border(
-                            top: BorderSide(
-                              color: OsmiumMacTheme.divider(context),
-                            ),
-                            left: BorderSide(
-                              color: OsmiumMacTheme.divider(context),
-                            ),
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (!isLinuxGame)
+                    const SizedBox(height: 44, child: _SidebarBrand()),
+                  Expanded(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(
+                          width:
+                              isLinuxGame &&
+                                  MediaQuery.sizeOf(context).width < 1000
+                              ? 194
+                              : 218,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (isLinuxGame)
+                                const SizedBox(
+                                  height: 66,
+                                  child: _SidebarBrand(),
+                                ),
+                              Expanded(
+                                child: _SidebarList(
+                                  showLocal: showLocal,
+                                  lanPeers: _lanPeers,
+                                  scrollController: _sideScrollController,
+                                  peers: peers,
+                                  destination: _destination,
+                                  onSelect: _navigate,
+                                ),
+                              ),
+                              if (isLinuxGame)
+                                Container(
+                                  height: 1,
+                                  margin: const EdgeInsets.fromLTRB(
+                                    16,
+                                    6,
+                                    16,
+                                    6,
+                                  ),
+                                  color: OsmiumMacTheme.divider(context),
+                                ),
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                                child: _SidebarFooter(
+                                  messageCenter: _messageCenter,
+                                  destination: _destination,
+                                  onSelect: _navigate,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        child: _buildPage(),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              ListenableBuilder(
-                listenable: host,
-                builder: (context, _) {
-                  final peer = host.controllerName;
-                  if (peer == null) return const SizedBox.shrink();
-                  final transfer = host.transfer;
-                  return Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
-                    child: OsmiumCard(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      child: Row(
-                        spacing: 10,
-                        children: [
-                          const MacosIcon(CupertinoIcons.desktopcomputer),
-                          Expanded(
-                            child: OsmiumText(
-                              host.streaming
-                                  ? context.l10n.screenSharingWith(peer)
-                                  : context.l10n.connectingTo(peer),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          if (transfer != null)
-                            Text(
-                              transfer.failed
-                                  ? context.l10n.transferFailed
-                                  : transfer.completed
-                                  ? (transfer.isOutgoing
-                                        ? context.l10n.sent
-                                        : context.l10n.received)
-                                  : '${(transfer.progress * 100).round()}%',
-                            ),
-                          if (host.canSendClipboard)
-                            MacosTooltip(
-                              message: context.l10n.sendClipboard,
-                              child: MacosIconButton(
-                                icon: const MacosIcon(
-                                  CupertinoIcons.doc_on_clipboard,
+                        Expanded(
+                          child: Container(
+                            clipBehavior: Clip.antiAlias,
+                            decoration: BoxDecoration(
+                              color: isLinuxGame
+                                  ? (isDark
+                                        ? const Color(0x662F343C)
+                                        : const Color(0x99FAFBFD))
+                                  : (isDark
+                                        ? const Color(0x08ffffff)
+                                        : const Color(0x55ffffff)),
+                              borderRadius: isLinuxGame
+                                  ? null
+                                  : const BorderRadius.only(
+                                      topLeft: Radius.circular(10),
+                                    ),
+                              border: Border(
+                                top: isLinuxGame
+                                    ? BorderSide.none
+                                    : BorderSide(
+                                        color: OsmiumMacTheme.divider(context),
+                                      ),
+                                left: BorderSide(
+                                  color: OsmiumMacTheme.divider(context),
                                 ),
-                                onPressed: host.sendClipboard,
                               ),
                             ),
-                          if (host.canSendFile)
-                            MacosTooltip(
-                              message: context.l10n.sendFile,
-                              child: MacosIconButton(
-                                icon: const MacosIcon(CupertinoIcons.paperclip),
-                                onPressed: () async {
-                                  final session = host.sessionId;
-                                  final result = await FilePicker.platform
-                                      .pickFiles(allowMultiple: true);
-                                  final paths = result?.paths.nonNulls.toList();
-                                  if (paths == null ||
-                                      paths.isEmpty ||
-                                      host.sessionId != session) {
-                                    return;
-                                  }
-                                  try {
-                                    await host.sendFiles(paths);
-                                  } on FileSystemException catch (error) {
-                                    if (context.mounted) {
-                                      OsmiumToast.show(context, error.message);
-                                    }
-                                  }
-                                },
-                              ),
-                            ),
-                          OsmiumButton(
-                            controlSize: ControlSize.regular,
-                            secondary: true,
-                            onPressed: host.disconnect,
-                            child: OsmiumText(
-                              host.streaming ? context.l10n.disconnectRemoteControl : context.l10n.cancelLabel,
-                            ),
+                            child: _buildPage(),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                  );
-                },
+                  ),
+                  ListenableBuilder(
+                    listenable: host,
+                    builder: (context, _) {
+                      final peer = host.controllerName;
+                      if (peer == null) return const SizedBox.shrink();
+                      final transfer = host.transfer;
+                      return Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+                        child: OsmiumCard(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          child: Row(
+                            spacing: 10,
+                            children: [
+                              const MacosIcon(CupertinoIcons.desktopcomputer),
+                              Expanded(
+                                child: OsmiumText(
+                                  host.streaming
+                                      ? context.l10n.screenSharingWith(peer)
+                                      : context.l10n.connectingTo(peer),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (transfer != null)
+                                Text(
+                                  transfer.failed
+                                      ? context.l10n.transferFailed
+                                      : transfer.completed
+                                      ? (transfer.isOutgoing
+                                            ? context.l10n.sent
+                                            : context.l10n.received)
+                                      : '${(transfer.progress * 100).round()}%',
+                                ),
+                              if (host.canSendClipboard)
+                                MacosTooltip(
+                                  message: context.l10n.sendClipboard,
+                                  child: MacosIconButton(
+                                    icon: const MacosIcon(
+                                      CupertinoIcons.doc_on_clipboard,
+                                    ),
+                                    onPressed: host.sendClipboard,
+                                  ),
+                                ),
+                              if (host.canSendFile)
+                                MacosTooltip(
+                                  message: context.l10n.sendFile,
+                                  child: MacosIconButton(
+                                    icon: const MacosIcon(
+                                      CupertinoIcons.paperclip,
+                                    ),
+                                    onPressed: () async {
+                                      final session = host.sessionId;
+                                      final result = await FilePicker.platform
+                                          .pickFiles(allowMultiple: true);
+                                      final paths = result?.paths.nonNulls
+                                          .toList();
+                                      if (paths == null ||
+                                          paths.isEmpty ||
+                                          host.sessionId != session) {
+                                        return;
+                                      }
+                                      try {
+                                        await host.sendFiles(paths);
+                                      } on FileSystemException catch (error) {
+                                        if (context.mounted) {
+                                          OsmiumToast.show(
+                                            context,
+                                            error.message,
+                                          );
+                                        }
+                                      }
+                                    },
+                                  ),
+                                ),
+                              OsmiumButton(
+                                controlSize: ControlSize.regular,
+                                secondary: true,
+                                onPressed: host.disconnect,
+                                child: OsmiumText(
+                                  host.streaming
+                                      ? context.l10n.disconnectRemoteControl
+                                      : context.l10n.cancelLabel,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
               ),
-            ],
-          ),
             ],
           ),
         ),
@@ -849,14 +888,16 @@ class _SidebarBrand extends StatelessWidget {
         children: [
           const Image(
             image: AssetImage('assets/images/osmium_logo.png'),
-            width: 18,
-            height: 18,
+            width: isLinuxGame ? 30 : 18,
+            height: isLinuxGame ? 30 : 18,
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: isLinuxGame ? 10 : 8),
           OsmiumText(
-            'Osmium',
-            style: MacosTheme.of(context).typography.headline
-                .copyWith(fontWeight: FontWeight.w600),
+            isLinuxGame ? 'Osmium Game' : 'Osmium',
+            style: MacosTheme.of(context).typography.headline.copyWith(
+              fontWeight: FontWeight.w600,
+              fontSize: isLinuxGame ? 16 : null,
+            ),
           ),
         ],
       ),
@@ -895,87 +936,115 @@ class _SidebarList extends ConsumerWidget {
     final localTag = ref.watch(
       appControllerProvider.select((app) => app.localAccountDevice?.tagColor),
     );
+    final devices = <Widget>[
+      _SidebarHeader(
+        isLinuxGame || !showLocal
+            ? context.l10n.myDevices
+            : context.l10n.myDevice,
+      ),
+      if (showLocal)
+        ListenableBuilder(
+          listenable: host,
+          builder: (context, _) => SidebarTile(
+            icon: const IconData(0xf35a, fontFamily: 'OsmiumFluent'),
+            label: localName,
+            tagColor: localTag,
+            deviceOnline: online,
+            controlled: host.streaming,
+            local: true,
+            selected: destination == ShellDestination.localDevice,
+            onTap: () => onSelect(ShellDestination.localDevice),
+          ),
+        ),
+      if (peers.isNotEmpty) ...[
+        for (final p in peers)
+          SidebarTile(
+            key: ValueKey('account-${p.deviceId}'),
+            icon: const IconData(0xf35a, fontFamily: 'OsmiumFluent'),
+            label: p.displayName,
+            tagColor: p.tagColor,
+            deviceOnline: p.isOnline,
+            controlled: p.isBeingControlled,
+            viewingOnly: ShellScope.of(context).viewingOnly(p),
+            dimmed: !p.isOnline,
+            selected: destination == ShellDestination.peer(p.deviceId),
+            onTap: () => onSelect(ShellDestination.peer(p.deviceId)),
+          ),
+        const SizedBox(height: 10),
+      ],
+    ];
+    final tools = <Widget>[
+      if (!isLinuxGame) _SidebarHeader(context.l10n.remoteAssist),
+      SidebarTile(
+        icon: const IconData(0xeabb, fontFamily: 'OsmiumFluent'),
+        label: isLinuxGame
+            ? context.l10n.remoteAssist
+            : context.l10n.connectDevice,
+        alignDeviceIcon: true,
+        selected: destination == ShellDestination.connect,
+        onTap: () => onSelect(ShellDestination.connect),
+        trailing: online || isLinuxGame
+            ? null
+            : MacosIcon(
+                CupertinoIcons.wifi_slash,
+                size: 13,
+                color: OsmiumMacTheme.tertiaryText(context),
+              ),
+      ),
+      SidebarTile(
+        icon: CupertinoIcons.square_grid_2x2,
+        label: context.l10n.quickLaunch,
+        alignDeviceIcon: true,
+        selected: destination == ShellDestination.quickLaunch,
+        onTap: () => onSelect(ShellDestination.quickLaunch),
+      ),
+      SidebarTile(
+        icon: const IconData(0xeeb9, fontFamily: 'OsmiumFluent'),
+        label: context.l10n.gamepadMapper,
+        alignDeviceIcon: true,
+        selected: destination == ShellDestination.gamepad,
+        onTap: () => onSelect(ShellDestination.gamepad),
+      ),
+      if (Platform.isMacOS)
+        SidebarTile(
+          icon: CupertinoIcons.arrow_right_arrow_left,
+          label: context.l10n.portMapping,
+          alignDeviceIcon: true,
+          selected: destination == ShellDestination.portMapping,
+          onTap: () => onSelect(ShellDestination.portMapping),
+        ),
+    ];
+    final manageLan = SidebarTile(
+      icon: isLinuxGame
+          ? CupertinoIcons.antenna_radiowaves_left_right
+          : CupertinoIcons.plus,
+      label: isLinuxGame
+          ? context.l10n.localNetworkDevices
+          : context.l10n.addAndManage,
+      selected: destination == ShellDestination.lan,
+      onTap: () => onSelect(ShellDestination.lan),
+    );
     return ListView(
       key: const ValueKey('navigation'),
       controller: scrollController,
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       children: [
-        _SidebarHeader(showLocal ? context.l10n.myDevice : context.l10n.myDevices),
-        if (showLocal)
-          ListenableBuilder(
-            listenable: host,
-            builder: (context, _) => SidebarTile(
-              icon: const IconData(0xf35a, fontFamily: 'OsmiumFluent'),
-              label: localName,
-              tagColor: localTag,
-              deviceOnline: online,
-              controlled: host.streaming,
-              local: true,
-              selected: destination == ShellDestination.localDevice,
-              onTap: () => onSelect(ShellDestination.localDevice),
-            ),
-          ),
-        if (peers.isNotEmpty) ...[
-          for (final p in peers)
-            SidebarTile(
-              icon: const IconData(0xf35a, fontFamily: 'OsmiumFluent'),
-              label: p.displayName,
-              tagColor: p.tagColor,
-              deviceOnline: p.isOnline,
-              controlled: p.isBeingControlled,
-              viewingOnly: ShellScope.of(context).viewingOnly(p),
-              dimmed: !p.isOnline,
-              selected: destination == ShellDestination.peer(p.deviceId),
-              onTap: () => onSelect(ShellDestination.peer(p.deviceId)),
-            ),
-          const SizedBox(height: 10),
+        if (isLinuxGame) ...[
+          ...tools,
+          manageLan,
+          const SizedBox(height: 12),
+          ...devices,
+          if (lanPeers.isNotEmpty)
+            _SidebarHeader(context.l10n.localNetworkDevices),
+        ] else ...[
+          ...devices,
+          ...tools,
+          _SidebarHeader(context.l10n.localNetworkDevices),
+          manageLan,
         ],
-        _SidebarHeader(context.l10n.remoteAssist),
-        SidebarTile(
-          icon: const IconData(0xeabb, fontFamily: 'OsmiumFluent'),
-          label: context.l10n.connectDevice,
-          alignDeviceIcon: true,
-          selected: destination == ShellDestination.connect,
-          onTap: () => onSelect(ShellDestination.connect),
-          trailing: online
-              ? null
-              : MacosIcon(
-                  CupertinoIcons.wifi_slash,
-                  size: 13,
-                  color: OsmiumMacTheme.tertiaryText(context),
-                ),
-        ),
-        SidebarTile(
-          icon: CupertinoIcons.square_grid_2x2,
-          label: context.l10n.quickLaunch,
-          alignDeviceIcon: true,
-          selected: destination == ShellDestination.quickLaunch,
-          onTap: () => onSelect(ShellDestination.quickLaunch),
-        ),
-        SidebarTile(
-          icon: const IconData(0xeeb9, fontFamily: 'OsmiumFluent'),
-          label: context.l10n.gamepadMapper,
-          alignDeviceIcon: true,
-          selected: destination == ShellDestination.gamepad,
-          onTap: () => onSelect(ShellDestination.gamepad),
-        ),
-        if (Platform.isMacOS)
-          SidebarTile(
-            icon: CupertinoIcons.arrow_right_arrow_left,
-            label: context.l10n.portMapping,
-            alignDeviceIcon: true,
-            selected: destination == ShellDestination.portMapping,
-            onTap: () => onSelect(ShellDestination.portMapping),
-          ),
-        _SidebarHeader(context.l10n.localNetworkDevices),
-        SidebarTile(
-          icon: CupertinoIcons.plus,
-          label: context.l10n.addAndManage,
-          selected: destination == ShellDestination.lan,
-          onTap: () => onSelect(ShellDestination.lan),
-        ),
         for (final peer in lanPeers)
           SidebarTile(
+            key: ValueKey('lan-${peer.fingerprint}'),
             icon: const IconData(0xf35a, fontFamily: 'OsmiumFluent'),
             label: peer.name,
             selected: destination == ShellDestination.lanPeer(peer.fingerprint),
@@ -1044,47 +1113,107 @@ class _SidebarFooter extends ConsumerWidget {
     final label = loggedIn && account != null && account.username.isNotEmpty
         ? account.username
         : context.l10n.account;
+    Widget utility({
+      required IconData icon,
+      required String label,
+      required bool selected,
+      required VoidCallback onTap,
+      Widget? trailing,
+    }) {
+      if (!isLinuxGame) {
+        return SidebarTile(
+          icon: icon,
+          label: label,
+          selected: selected,
+          onTap: onTap,
+          trailing: trailing,
+        );
+      }
+      return MacosTooltip(
+        message: label,
+        child: Semantics(
+          label: label,
+          selected: selected,
+          button: true,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              MacosIconButton(
+                boxConstraints: const BoxConstraints.tightFor(
+                  width: 44,
+                  height: 38,
+                ),
+                icon: MacosIcon(
+                  icon,
+                  size: 19,
+                  color: selected
+                      ? OsmiumMacTheme.brand(context)
+                      : OsmiumMacTheme.secondaryText(context),
+                ),
+                onPressed: onTap,
+              ),
+              if (trailing != null)
+                Positioned(
+                  right: 0,
+                  top: 1,
+                  child: IgnorePointer(child: trailing),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final utilities = <Widget>[
+      utility(
+        icon: CupertinoIcons.bubble_left_bubble_right,
+        label: context.l10n.feedbackTitle,
+        selected: false,
+        onTap: () => showFeedbackSheet(context),
+      ),
+      FeedbackSuggestionAction(
+        account: ref.watch(accountServiceProvider),
+        present: openFeedbackWebView,
+        onFailure: () => showOsmiumAlert(
+          context,
+          title: context.l10n.feedbackSuggest,
+          message: context.l10n.feedbackOpenFailed,
+        ),
+        builder: (busy, open) => utility(
+          icon: CupertinoIcons.lightbulb,
+          label: context.l10n.feedbackSuggest,
+          selected: false,
+          trailing: busy ? const CupertinoActivityIndicator() : null,
+          onTap: open,
+        ),
+      ),
+      ListenableBuilder(
+        listenable: messageCenter,
+        builder: (context, _) => utility(
+          icon: CupertinoIcons.envelope,
+          label: messageCenterLabel(context),
+          selected: destination == ShellDestination.messages,
+          trailing: messageCenter.hasNew
+              ? const Icon(
+                  CupertinoIcons.circle_fill,
+                  color: Color(0xFFE64444),
+                  size: 8,
+                )
+              : null,
+          onTap: () => onSelect(ShellDestination.messages),
+        ),
+      ),
+    ];
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        SidebarTile(
-          icon: CupertinoIcons.bubble_left_bubble_right,
-          label: context.l10n.feedbackTitle,
-          selected: false,
-          onTap: () => showFeedbackSheet(context),
-        ),
-        FeedbackSuggestionAction(
-          account: ref.watch(accountServiceProvider),
-          present: openFeedbackWebView,
-          onFailure: () => showOsmiumAlert(
-            context,
-            title: context.l10n.feedbackSuggest,
-            message: context.l10n.feedbackOpenFailed,
-          ),
-          builder: (busy, open) => SidebarTile(
-            icon: CupertinoIcons.lightbulb,
-            label: context.l10n.feedbackSuggest,
-            selected: false,
-            trailing: busy ? const CupertinoActivityIndicator() : null,
-            onTap: open,
-          ),
-        ),
-        ListenableBuilder(
-          listenable: messageCenter,
-          builder: (context, _) => SidebarTile(
-            icon: CupertinoIcons.envelope,
-            label: messageCenterLabel(context),
-            selected: destination == ShellDestination.messages,
-            trailing: messageCenter.hasNew
-                ? const Icon(
-                    CupertinoIcons.circle_fill,
-                    color: Color(0xFFE64444),
-                    size: 8,
-                  )
-                : null,
-            onTap: () => onSelect(ShellDestination.messages),
-          ),
-        ),
+        if (isLinuxGame)
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: utilities,
+          )
+        else
+          ...utilities,
         SidebarTile(
           icon: const IconData(0xf5be, fontFamily: 'OsmiumFluent'),
           label: label,
@@ -1110,7 +1239,7 @@ class _SidebarHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+      padding: const EdgeInsets.fromLTRB(isLinuxGame ? 12 : 8, 8, 8, 4),
       child: OsmiumText(
         text,
         style: MacosTheme.of(context).typography.subheadline.copyWith(
@@ -1168,17 +1297,24 @@ class _SidebarTileState extends State<SidebarTile> {
   Widget build(BuildContext context) {
     final theme = MacosTheme.of(context);
     final isDark = OsmiumMacTheme.isDark(context);
-    final selectedFill = isDark
+    final accent = OsmiumMacTheme.brand(context);
+    final selectedFill = isLinuxGame
+        ? accent.withValues(alpha: isDark ? 0.15 : 0.10)
+        : isDark
         ? const Color(0x18FFFFFF)
         : const Color(0x100067c0);
     final hoverFill = isDark
         ? const Color(0x0FFFFFFF)
         : const Color(0x0A000000);
-    final fg = theme.typography.body.color;
+    final fg = isLinuxGame && widget.selected
+        ? accent
+        : theme.typography.body.color;
     final taggedNameColor = deviceAnnotationTint(widget.tagColor, isDark);
     final color = widget.viewingOnly != null
         ? OsmiumMacTheme.controllingStatusColor(context)
-        : widget.controlled ? OsmiumMacTheme.controlledStatusColor(context) : null;
+        : widget.controlled
+        ? OsmiumMacTheme.controlledStatusColor(context)
+        : null;
     final badge = switch ((widget.local, widget.controlled)) {
       (false, _) when widget.viewingOnly == false => context.l10n.controlling,
       (false, _) when widget.viewingOnly == true => context.l10n.viewOnlyLabel,
@@ -1187,9 +1323,12 @@ class _SidebarTileState extends State<SidebarTile> {
       (false, true) => context.l10n.inUse,
       _ => null,
     };
-    final status = widget.deviceOnline == true ? context.l10n.online : context.l10n.offline;
+    final status = widget.deviceOnline == true
+        ? context.l10n.online
+        : context.l10n.offline;
 
     Widget tile = MouseRegion(
+      cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       child: GestureDetector(
@@ -1197,7 +1336,7 @@ class _SidebarTileState extends State<SidebarTile> {
         onTap: widget.onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 120),
-          height: 42,
+          height: isLinuxGame && widget.deviceOnline != null ? 54 : 42,
           margin: const EdgeInsets.symmetric(vertical: 2),
           padding: const EdgeInsets.only(right: 8),
           decoration: BoxDecoration(
@@ -1213,7 +1352,7 @@ class _SidebarTileState extends State<SidebarTile> {
                 Container(
                   width: 3,
                   height: 18,
-                  margin: const EdgeInsets.only(right: 7),
+                  margin: const EdgeInsets.only(right: isLinuxGame ? 10 : 7),
                   decoration: BoxDecoration(
                     color: widget.selected
                         ? OsmiumMacTheme.brand(context)
@@ -1221,40 +1360,86 @@ class _SidebarTileState extends State<SidebarTile> {
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
-                if (widget.deviceOnline case final deviceOnline?) ...[
+                if (widget.deviceOnline case final deviceOnline?
+                    when !isLinuxGame) ...[
                   Semantics(
                     label: color != null ? null : status,
                     child: SizedBox.square(
                       dimension: _statusDotSize,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
-                          color: color ?? (deviceOnline
-                              ? OsmiumMacTheme.success
-                              : OsmiumMacTheme.secondaryText(context)),
+                          color:
+                              color ??
+                              (deviceOnline
+                                  ? OsmiumMacTheme.success
+                                  : OsmiumMacTheme.secondaryText(context)),
                           shape: BoxShape.circle,
                         ),
                       ),
                     ),
                   ),
                   const SizedBox(width: _statusDotSpacing),
-                ] else if (widget.alignDeviceIcon)
+                ] else if (widget.alignDeviceIcon && !isLinuxGame)
                   const SizedBox(width: _statusDotSize + _statusDotSpacing),
-                Icon(widget.icon, size: 20, color: fg),
-                const SizedBox(width: 9),
+                Icon(widget.icon, size: isLinuxGame ? 19 : 20, color: fg),
+                const SizedBox(width: isLinuxGame ? 12 : 9),
                 Expanded(
-                  child: OsmiumText(
-                    widget.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.typography.body.copyWith(
-                      color: taggedNameColor ?? fg,
-                      fontWeight: widget.selected
-                          ? FontWeight.w600
-                          : FontWeight.w400,
-                    ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      OsmiumText(
+                        widget.label,
+                        maxLines: isLinuxGame && widget.deviceOnline == null
+                            ? 2
+                            : 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.typography.body.copyWith(
+                          color: taggedNameColor ?? fg,
+                          fontWeight: isLinuxGame
+                              ? FontWeight.w500
+                              : widget.selected
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                        ),
+                      ),
+                      if (isLinuxGame && widget.deviceOnline != null)
+                        Row(
+                          spacing: 6,
+                          children: [
+                            Container(
+                              width: _statusDotSize,
+                              height: _statusDotSize,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color:
+                                    color ??
+                                    (widget.deviceOnline!
+                                        ? OsmiumMacTheme.success
+                                        : OsmiumMacTheme.tertiaryText(context)),
+                              ),
+                            ),
+                            Expanded(
+                              child: OsmiumText(
+                                badge == null || color != null
+                                    ? (badge ?? status)
+                                    : '$badge · $status',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color:
+                                      color ??
+                                      OsmiumMacTheme.secondaryText(context),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                    ],
                   ),
                 ),
-                if (badge != null)
+                if (!isLinuxGame && badge != null)
                   _SidebarDeviceTag(badge, color: color),
                 ?widget.trailing,
               ],

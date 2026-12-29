@@ -5,6 +5,8 @@ import 'package:macos_ui/macos_ui.dart';
 
 import 'osmium_typography.dart';
 
+const isLinuxGame = bool.fromEnvironment('OSMIUM_LINUX_GAME');
+
 /// Osmium brand tokens on top of the macos_ui theme. Shared by every page so
 /// cards, pills and live numbers look the same everywhere.
 class OsmiumMacTheme {
@@ -45,8 +47,12 @@ class OsmiumMacTheme {
   /// Window backdrop. macos_ui normally gets this from the macOS vibrancy
   /// layer; Linux has none, so the colour must be explicit or the sidebar and
   /// window chrome render on black.
-  static const windowBackdropLight = Color(0xFFF3F3F3);
-  static const windowBackdropDark = Color(0xFF202020);
+  static const windowBackdropLight = isLinuxGame
+      ? Color(0xFFF0F4F9)
+      : Color(0xFFF3F3F3);
+  static const windowBackdropDark = isLinuxGame
+      ? Color(0xFF191C21)
+      : Color(0xFF202020);
 
   static Color? colorFromArgb(int? argb) {
     if (argb == null) return null;
@@ -69,8 +75,7 @@ class OsmiumMacTheme {
     var text = input.trim();
     if (text.startsWith('#')) text = text.substring(1);
     if (text.length == 3) {
-      text =
-          '${text[0]}${text[0]}${text[1]}${text[1]}${text[2]}${text[2]}';
+      text = '${text[0]}${text[0]}${text[1]}${text[1]}${text[2]}${text[2]}';
     }
     if (text.length != 6) return null;
     final parsed = int.tryParse(text, radix: 16);
@@ -162,11 +167,15 @@ class OsmiumMacTheme {
   static Color brand(BuildContext context) =>
       MacosTheme.of(context).primaryColor;
 
-  static Color cardFill(BuildContext context) =>
-      isDark(context) ? const Color(0x0EFFFFFF) : const Color(0xFFFFFFFF);
+  static Color cardFill(BuildContext context) {
+    if (!isDark(context)) return const Color(0xFFFFFFFF);
+    return isLinuxGame ? const Color(0xFF2B2F36) : const Color(0x0EFFFFFF);
+  }
 
-  static Color cardStroke(BuildContext context) =>
-      isDark(context) ? const Color(0x1EFFFFFF) : const Color(0x14000000);
+  static Color cardStroke(BuildContext context) {
+    if (isDark(context)) return const Color(0x1EFFFFFF);
+    return isLinuxGame ? const Color(0x23304765) : const Color(0x14000000);
+  }
 
   static Color divider(BuildContext context) =>
       isDark(context) ? const Color(0x18FFFFFF) : const Color(0x10000000);
@@ -181,13 +190,27 @@ class OsmiumMacTheme {
       isDark(context) ? const Color(0xFF471D20) : const Color(0xFFFEEBEC);
 
   // Follow the in-app appearance, not the system one.
-  static Color secondaryText(BuildContext context) => isDark(context)
-      ? MacosColors.secondaryLabelColor.darkColor
-      : MacosColors.secondaryLabelColor.color;
+  static Color secondaryText(BuildContext context) {
+    if (isLinuxGame) {
+      return isDark(context)
+          ? const Color(0xFFB8C3D1)
+          : const Color(0xFF536174);
+    }
+    return isDark(context)
+        ? MacosColors.secondaryLabelColor.darkColor
+        : MacosColors.secondaryLabelColor.color;
+  }
 
-  static Color tertiaryText(BuildContext context) => isDark(context)
-      ? MacosColors.tertiaryLabelColor.darkColor
-      : MacosColors.tertiaryLabelColor.color;
+  static Color tertiaryText(BuildContext context) {
+    if (isLinuxGame) {
+      return isDark(context)
+          ? const Color(0xFF9EAABA)
+          : const Color(0xFF637287);
+    }
+    return isDark(context)
+        ? MacosColors.tertiaryLabelColor.darkColor
+        : MacosColors.tertiaryLabelColor.color;
+  }
 
   /// Live numbers (RTT, FPS, bitrate, device IDs) must not jitter in width.
   static const tabular = [FontFeature.tabularFigures()];
