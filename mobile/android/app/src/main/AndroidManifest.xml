@@ -24,7 +24,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <application
-        android:label="Osmium"
+        android:label="${osmiumAppLabel}"
         android:name=".OsmiumApplication"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -51,8 +51,8 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="osmium" android:host="qr-login" />
-                <data android:scheme="osmium" android:host="oauth-done" />
+                <data android:scheme="${osmiumLinkScheme}" android:host="qr-login" />
+                <data android:scheme="${osmiumLinkScheme}" android:host="oauth-done" />
             </intent-filter>
         </activity>
         <service

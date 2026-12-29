@@ -50,6 +50,10 @@ target_include_directories(osmium_mobile_engine PRIVATE
 target_compile_definitions(osmium_mobile_engine PRIVATE
     OSMIUM_MOBILE_ANDROID=1
 )
+option(OSMIUM_MOBILE_GAME "Build the low-latency Android client" OFF)
+if(OSMIUM_MOBILE_GAME)
+    target_compile_definitions(osmium_mobile_engine PRIVATE OSMIUM_MOBILE_GAME=1)
+endif()
 
 target_link_libraries(osmium_mobile_engine PRIVATE
     opus

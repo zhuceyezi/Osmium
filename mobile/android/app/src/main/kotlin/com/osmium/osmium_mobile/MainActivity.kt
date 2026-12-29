@@ -115,8 +115,9 @@ class MainActivity : FlutterActivity() {
     private fun extractDeepLink(intent: Intent?): String? {
         if (intent == null || intent.action != Intent.ACTION_VIEW) return null
         val uri = intent.data ?: return null
-        if (!uri.scheme.equals("osmium", ignoreCase = true)) return null
-        return uri.toString()
+        if (!uri.scheme.equals(BuildConfig.DEEP_LINK_SCHEME, ignoreCase = true)) return null
+        // The Dart login handler uses the canonical scheme for both variants.
+        return uri.buildUpon().scheme("osmium").build().toString()
     }
 
     private fun resolveDeviceBrandModel(): String {

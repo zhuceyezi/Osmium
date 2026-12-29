@@ -343,39 +343,61 @@ namespace osmium::mobile
         if (!m_Codec) return 0;
 
         uint32_t rendered = 0;
+        ssize_t pendingOutput = -1;
+        uint64_t pendingPtsUs = 0;
+        const auto release = [&](size_t index, bool show, uint64_t ptsUs)
+        {
+            const auto status = AMediaCodec_releaseOutputBuffer(m_Codec, index, show);
+            if (status != AMEDIA_OK)
+            {
+                LOGW("AMediaCodec_releaseOutputBuffer failed (%d); marking surface/codec for recovery",
+                     static_cast<int>(status));
+                m_SurfaceStale.store(true, std::memory_order_release);
+                outFatalError = true;
+                return false;
+            }
+            if (!show) return true;
+            ++rendered;
+            if (!m_OutputStarted)
+                lastRenderedCodec.store(m_CodecId.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            m_OutputStarted = true;
+            m_FirstInputUs = 0;
+            m_InputTimeouts = 0;
+            m_ConsecutiveNoOutput = 0;
+            m_FlushAttempts = 0;
+            m_Yuv444Rebuilds = 0;
+            if (ptsUs) outLastPtsUs = ptsUs;
+            return true;
+        };
+#if defined(OSMIUM_MOBILE_GAME)
+        const bool catchUp = m_OutputStarted;
+#else
+        constexpr bool catchUp = false;
+#endif
         AMediaCodecBufferInfo info{};
         for (int spin = 0; spin < 16; ++spin)
         {
             ssize_t outIdx = AMediaCodec_dequeueOutputBuffer(m_Codec, &info, spin == 0 ? firstTimeoutUs : 0);
             if (outIdx >= 0)
             {
-                media_status_t relSt = AMediaCodec_releaseOutputBuffer(m_Codec, static_cast<size_t>(outIdx), true);
-                int32_t curInFlight = m_InFlightFrames.load(std::memory_order_relaxed);
+                const int32_t curInFlight = m_InFlightFrames.load(std::memory_order_relaxed);
                 if (curInFlight > 0) m_InFlightFrames.store(curInFlight - 1, std::memory_order_relaxed);
-                if (relSt == AMEDIA_OK)
+                const auto ptsUs = static_cast<uint64_t>(std::max<int64_t>(info.presentationTimeUs, 0));
+                if (catchUp)
                 {
-                    ++rendered;
-                    if (!m_OutputStarted)
-                        lastRenderedCodec.store(m_CodecId.load(std::memory_order_relaxed), std::memory_order_relaxed);
-                    m_OutputStarted = true;
-                    m_FirstInputUs = 0;
-                    m_InputTimeouts = 0;
-                    m_ConsecutiveNoOutput = 0;
-                    m_FlushAttempts = 0;
-                    m_Yuv444Rebuilds = 0;
-                    if (info.presentationTimeUs > 0)
+                    // Keep decoding every reference frame. Only the newest available
+                    // output enters the Surface queue when the decoder catches up.
+                    if (pendingOutput >= 0 && !release(static_cast<size_t>(pendingOutput), false, 0))
                     {
-                        outLastPtsUs = static_cast<uint64_t>(info.presentationTimeUs);
+                        release(static_cast<size_t>(outIdx), false, 0);
+                        pendingOutput = -1;
+                        break;
                     }
+                    pendingOutput = outIdx;
+                    pendingPtsUs = ptsUs;
                 }
-                else
-                {
-                    LOGW("AMediaCodec_releaseOutputBuffer failed (%d); marking surface/codec for recovery",
-                         static_cast<int>(relSt));
-                    m_SurfaceStale.store(true, std::memory_order_release);
-                    outFatalError = true;
+                else if (!release(static_cast<size_t>(outIdx), true, ptsUs))
                     break;
-                }
             }
             else if (outIdx == AMEDIACODEC_INFO_TRY_AGAIN_LATER)
             {
@@ -410,6 +432,8 @@ namespace osmium::mobile
                 break;
             }
         }
+        if (pendingOutput >= 0)
+            release(static_cast<size_t>(pendingOutput), !outFatalError, pendingPtsUs);
         return rendered;
     }
 

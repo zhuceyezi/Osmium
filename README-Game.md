@@ -1,6 +1,10 @@
 # Osmium Game
 
-本分支基于 OsmiumRemote/Osmium 的 master。游戏版沿用上游视频格式，原版客户端可以继续连接。主机和主控分别使用本机设置。
+本分支基于 OsmiumRemote/Osmium 的 master，应用版本为 **1.4.1.0**。连接前优先让两端使用相同版本。1.4.1 的云信令和中继已切换到 HTTPS。用 1.4.1 的 Linux Game 连接 1.3.1 的 Windows 原版时，可能在开始传输画面前收到版本不兼容提示。
+
+**同一台 Windows 主机有两个设备码时**，先保留原版在线，在 Linux Game 中输入 **Osmium Game** 窗口显示的新设备码和密码。原版设备码仍连接原版程序。需要对照画面效果时，先连通游戏版，再选择「原版」画面档位。切换档位会改变视频策略，信令版本保持不变。
+
+游戏版沿用上游视频格式。可互连的版本混用时，游戏版主机优化采集、编码和发送，游戏版主控优化补包、解码和显示。原版主控沿用原有的接收策略和性能面板。要在详细 OSD 中查看主机各阶段耗时，两端都需要 Windows 游戏版。
 
 ## Windows 便携版
 
@@ -50,3 +54,18 @@ makepkg --cleanbuild
 ```
 
 x86_64 发行构建默认给 C/C++ 和 Rust 组件指定 `znver4`。在其他 CPU 上做功能测试时，先设置 `export OSMIUM_GAME_CPU=generic`，再运行上述两条 Flutter 命令。通用构建保存在单独目录，PKGBUILD 仅读取 Zen 4 构建。
+
+## Android
+
+大多数手机和平板安装 `arm64-v8a` 包。使用 x86_64 系统的设备选择 `x86_64` 包。**Osmium Game** 使用独立的包名 `com.osmium.osmium_mobile.game`，可以和原版共存。第一次使用时重新登录。浏览器授权后如果自动切到原版，返回游戏版即可继续等待登录结果。
+
+游戏版在收到后续帧时会更早请求缺失的关键帧分片。解码器积压时，仍然解码参考帧，优先把最新画面送到屏幕。
+
+从源码构建前，按上游移动端流程准备 Flutter、Android SDK、NDK 和 Rust，初始化 Git 子模块。正式签名配置放在未跟踪的 `mobile/android/key-game.properties` 中，使用 `storeFile`、`storePassword`、`keyAlias` 和 `keyPassword`。也可以通过 `OSMIUM_GAME_SIGNING_STORE` 和 `OSMIUM_GAME_SIGNING_PASSWORD` 提供别名为 `osmium-game` 的签名密钥，更新时沿用同一证书。
+
+```bash
+cd mobile
+export OSMIUM_GAME_BUILD=true
+flutter pub get --enforce-lockfile
+flutter build apk --release --target-platform=android-arm64,android-x64 --split-per-abi
+```

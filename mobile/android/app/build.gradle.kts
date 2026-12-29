@@ -5,12 +5,30 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-// Release signing comes from android/key.properties (never committed; CI
-// writes it from secrets). Without it, release builds fall back to the debug
-// key so a fresh clone still builds.
+// Opt into the separate Android game APK with OSMIUM_GAME_BUILD=true or -PosmiumGame=true.
+// Keep signing separate so the game build never reads the upstream release key.
+val gameBuild = providers.gradleProperty("osmiumGame")
+    .orElse(providers.environmentVariable("OSMIUM_GAME_BUILD")).orNull == "true"
+val appLinkScheme = if (gameBuild) "osmium-game" else "osmium"
+val supportedAbis = mapOf("android-arm64" to "arm64-v8a", "android-x64" to "x86_64")
+val buildAbis = if (gameBuild) {
+    val targets = providers.gradleProperty("target-platform").orNull?.split(',') ?: supportedAbis.keys
+    targets.map { supportedAbis[it] ?: error("Unsupported Osmium Game ABI target: $it") }.distinct()
+} else supportedAbis.values.toList()
 val keystoreProperties = Properties().apply {
-    val file = rootProject.file("key.properties")
+    val file = rootProject.file(if (gameBuild) "key-game.properties" else "key.properties")
     if (file.exists()) file.inputStream().use { load(it) }
+    if (gameBuild) {
+        val gameStore = providers.environmentVariable("OSMIUM_GAME_SIGNING_STORE").orNull
+        if (gameStore != null) {
+            val password = providers.environmentVariable("OSMIUM_GAME_SIGNING_PASSWORD").orNull
+                ?: error("Missing OSMIUM_GAME_SIGNING_PASSWORD for the configured game signing store")
+            setProperty("storeFile", gameStore)
+            setProperty("storePassword", password)
+            setProperty("keyAlias", "osmium-game")
+            setProperty("keyPassword", password)
+        }
+    }
 }
 
 val gitCommitPattern = Regex("^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$")
@@ -23,17 +41,19 @@ val gitCommitHash = runCatching {
     ?: providers.environmentVariable("GITHUB_SHA").orNull
         ?.takeIf(gitCommitPattern::matches).orEmpty()
 
-val http3Dir = layout.buildDirectory.dir("generated/http3")
+val http3Output = if (gameBuild) "generated/game-http3/${buildAbis.joinToString("-")}" else "generated/http3"
+val http3Dir = layout.buildDirectory.dir(http3Output)
 val http3Source = rootProject.file("../../native/osmium-h3")
 val buildHttp3 = tasks.register("buildHttp3") {
     inputs.dir(http3Source)
+    inputs.property("buildAbis", buildAbis)
     outputs.dir(http3Dir)
     val output = http3Dir.get().asFile
     val cache = layout.buildDirectory.dir("cargo").get().asFile
     val ndk = androidComponents.sdkComponents.ndkDirectory
     doLast {
         val python = if (System.getProperty("os.name").startsWith("Windows")) listOf("py", "-3") else listOf("python3")
-        for (abi in listOf("arm64-v8a", "x86_64")) {
+        for (abi in buildAbis) {
             val command = python + listOf(http3Source.resolve("build.py").absolutePath, "android", abi,
                 output.resolve("$abi/libosmium_h3.so").absolutePath, "--ndk", ndk.get().asFile.absolutePath)
             val process = ProcessBuilder(command).inheritIO()
@@ -62,6 +82,9 @@ android {
 
     defaultConfig {
         applicationId = "com.osmium.osmium_mobile"
+        if (gameBuild) applicationIdSuffix = ".game"
+        manifestPlaceholders["osmiumAppLabel"] = if (gameBuild) "Osmium Game" else "Osmium"
+        manifestPlaceholders["osmiumLinkScheme"] = appLinkScheme
         minSdk = 26
         targetSdk = 36
         versionCode = flutter.versionCode
@@ -71,17 +94,19 @@ android {
             flutter.versionName
         }
         buildConfigField("String", "GIT_COMMIT_HASH", "\"$gitCommitHash\"")
+        buildConfigField("String", "DEEP_LINK_SCHEME", "\"$appLinkScheme\"")
 
         // Flutter assigns ABI filters to each split when --split-per-abi is set.
         if (providers.gradleProperty("split-per-abi").orNull != "true") {
             ndk {
-                abiFilters += listOf("arm64-v8a", "x86_64")
+                abiFilters += buildAbis
             }
         }
 
         externalNativeBuild {
             cmake {
                 cppFlags += listOf("-std=c++20", "-O2", "-fexceptions", "-frtti")
+                if (gameBuild) arguments += "-DOSMIUM_MOBILE_GAME=ON"
                 arguments += listOf(
                     "-DANDROID_STL=c++_shared",
                     "-DANDROID_WEAK_API_DEFS=ON",
@@ -118,7 +143,7 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("release")
-                ?: signingConfigs.getByName("debug")
+                ?: if (gameBuild) null else signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             val optimizedRules = getDefaultProguardFile("proguard-android-optimize.txt")
