@@ -119,7 +119,14 @@ namespace osmium::natpunch
         const bool balanced = !background && GetEffectivePunchProfile(start) == PunchBudgetProfile::Balanced;
         const uint64_t deadline = start + 950;
         if (!balanced) return {start + 270, deadline, deadline};
-        return {start + 75, start + (hasAlternative ? 280 : 500), deadline};
+#if defined(OSMIUM_LINUX_GAME)
+        // Give the first STUN servers the 1.3.1 response window before mixing
+        // in fallback mappings from other destinations on symmetric NATs.
+        constexpr uint64_t firstWaveMs = 260;
+#else
+        constexpr uint64_t firstWaveMs = 75;
+#endif
+        return {start + firstWaveMs, start + (hasAlternative ? 280 : 500), deadline};
     }
 
     // Remember a slow, unsuccessful gateway discovery only on the very same
