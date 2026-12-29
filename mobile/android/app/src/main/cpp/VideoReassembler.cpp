@@ -176,6 +176,9 @@ namespace osmium::mobile
 
         if (hdr->totalChunks == 1)
         {
+#if defined(OSMIUM_MOBILE_GAME)
+            m_MaxSeenFrameId = std::max(m_MaxSeenFrameId, hdr->frameId);
+#endif
             outFrame.frameId = hdr->frameId;
             outFrame.codecId = hdr->codecId;
             outFrame.isKeyFrame = isKey;
@@ -345,7 +348,15 @@ namespace osmium::mobile
             if (pf.nackAttempts >= 5) return 0;
             const uint64_t idleMs = (nowMs >= pf.lastChunkMs) ? (nowMs - pf.lastChunkMs) : 0ULL;
             const bool newerFrameArrived = (m_MaxSeenFrameId > it->first);
-            const auto [reorderTriggerMs, stallTriggerMs, nackRetryMs] = video::NackTiming(lan, it->first, rttMs);
+            auto [reorderTriggerMs, stallTriggerMs, nackRetryMs] = video::NackTiming(lan, it->first, rttMs);
+#if defined(OSMIUM_MOBILE_GAME)
+            // A later frame is stronger evidence of missing slices than silence.
+            // Keep the standard retry spacing so bursts do not flood the sender.
+            reorderTriggerMs = std::min(reorderTriggerMs, std::clamp<uint64_t>(rttMs / 4ULL + 8ULL, 10ULL, 40ULL));
+            stallTriggerMs = std::min(stallTriggerMs, std::clamp<uint64_t>(rttMs / 2ULL + 30ULL, 36ULL, 130ULL));
+            const auto probeRetryMs = std::clamp<uint64_t>(rttMs / 4ULL, 5ULL, 15ULL);
+            if (pf.lastNackProbeMs && nowMs - pf.lastNackProbeMs < probeRetryMs) return 0;
+#endif
             if (!((newerFrameArrived && idleMs >= reorderTriggerMs) || idleMs >= stallTriggerMs)) return 0;
             if (pf.lastNackMs != 0 && nowMs >= pf.lastNackMs && (nowMs - pf.lastNackMs) < nackRetryMs) return 0;
 
@@ -360,13 +371,28 @@ namespace osmium::mobile
             }
             if (count == 0) return 0;
             out.missingCount = count;
+#if defined(OSMIUM_MOBILE_GAME)
+            pf.lastNackProbeMs = nowMs;
+            outFirstAttempt = (pf.nackAttempts == 0);
+#else
             pf.lastNackMs = nowMs;
             pf.nackAttempts++;
             outFirstAttempt = (pf.nackAttempts == 1);
+#endif
             return proto::kVideoKeyChunkNackHeaderSize + static_cast<size_t>(count) * sizeof(uint16_t);
         }
         return 0;
     }
+
+#if defined(OSMIUM_MOBILE_GAME)
+    void VideoReassembler::MarkKeyframeNackSent(uint32_t frameId, uint64_t nowMs)
+    {
+        const auto it = m_Pending.find(frameId);
+        if (it == m_Pending.end()) return;
+        it->second.lastNackMs = nowMs;
+        ++it->second.nackAttempts;
+    }
+#endif
 
     bool VideoReassembler::PurgeStale(uint64_t nowMs, uint32_t rttMs)
     {

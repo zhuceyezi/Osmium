@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Osmium Game
+GenericName=Remote Desktop and Game Streaming
+GenericName[zh_CN]=远程桌面与游戏串流
+Exec=osmium-game
+Icon=com.osmium.game
+Terminal=false
+StartupNotify=true
+StartupWMClass=Com.osmium.game
+Categories=Network;RemoteAccess;

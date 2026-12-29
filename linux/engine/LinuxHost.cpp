@@ -145,6 +145,81 @@ VideoProfile ChooseProfile(const DisplayInfo& display, const CaptureLimits& limi
     };
 }
 
+#if defined(OSMIUM_LINUX_GAME)
+struct GameVideoFeedback {
+    uint64_t atMs = 0;
+    int route = 0;
+    uint32_t rttMs = 0;
+    uint32_t lossPermille = 0;
+};
+
+class GameHostRate {
+public:
+    VideoProfile Select(VideoProfile requested, int route, uint64_t now, const GameVideoFeedback& feedback) {
+        const bool relay = route == static_cast<int>(TransportRoute::CloudRelay);
+        const bool lan = route == static_cast<int>(TransportRoute::LanIPv4);
+        if (route != route_ || requested.bitrate != ceiling_) {
+            *this = {};
+            route_ = route;
+            ceiling_ = bitrate_ = requested.bitrate;
+            changedMs_ = now;
+            // A report from the previous route can arrive during migration.
+            observedMs_ = feedback.atMs;
+        }
+        if (feedback.route == route && feedback.atMs > observedMs_ && now - feedback.atMs <= 2000) {
+            if (feedback.atMs - observedMs_ > 2000) {
+                badSamples_ = 0;
+                cleanSinceMs_ = 0;
+            }
+            observedMs_ = feedback.atMs;
+            if (feedback.rttMs && (!baselineMs_ || feedback.rttMs < baselineMs_)) baselineMs_ = feedback.rttMs;
+            const bool delay = baselineMs_ && feedback.rttMs > baselineMs_ + std::max(45U, baselineMs_ / 2);
+            const bool congested = feedback.lossPermille >= 50 || (delay && feedback.lossPermille >= 12);
+            if (congested) {
+                cleanSinceMs_ = 0;
+                if (++badSamples_ >= 2 && now - changedMs_ >= 2000) {
+                    bitrate_ = std::max(std::min(ceiling_, 500), bitrate_ * 7 / 10);
+                    changedMs_ = now;
+                    badSamples_ = 0;
+                }
+            } else {
+                badSamples_ = 0;
+                if (delay || feedback.lossPermille > 6 || !feedback.rttMs) cleanSinceMs_ = 0;
+                else if (!cleanSinceMs_) cleanSinceMs_ = now;
+                else if (bitrate_ < ceiling_ && now - cleanSinceMs_ >= 3000 && now - changedMs_ >= 2200) {
+                    bitrate_ = std::min(ceiling_, bitrate_ + std::max(500, bitrate_ / 4));
+                    changedMs_ = now;
+                }
+            }
+        }
+        if (relay) requested.fps = std::min(requested.fps, video::RelayCaptureFpsLimit(bitrate_));
+        if (relay || (!lan && bitrate_ < ceiling_)) {
+            // Use the available bits on fewer pixels instead of keeping a soft, high-resolution picture.
+            const auto mode = bitrate_ <= 2600
+                ? video::FitVideoMode({requested.width, requested.height, std::min(requested.fps, 30)}, 1280, 720)
+                : bitrate_ <= 6000
+                    ? video::FitVideoMode({requested.width, requested.height, std::min(requested.fps, 60)}, 1920, 1080)
+                    : video::VideoMode{requested.width, requested.height, requested.fps};
+            requested.width = mode.width;
+            requested.height = mode.height;
+            requested.fps = mode.fps;
+        }
+        requested.bitrate = bitrate_;
+        return requested;
+    }
+
+private:
+    int route_ = -1;
+    int ceiling_ = 0;
+    int bitrate_ = 0;
+    uint64_t changedMs_ = 0;
+    uint64_t observedMs_ = 0;
+    uint64_t cleanSinceMs_ = 0;
+    uint32_t baselineMs_ = 0;
+    unsigned badSamples_ = 0;
+};
+#endif
+
 namespace {
 // libyuv is used when the host has it (it is several times faster than
 // swscale for full-screen BGR0 -> I420 conversion); otherwise swscale remains
@@ -466,6 +541,9 @@ private:
     video::VideoControlOrder videoControls_;
     // Protects display selection and layout, requested video parameters, and cursor visibility.
     std::mutex videoSettingsMutex_;
+#if defined(OSMIUM_LINUX_GAME)
+    GameVideoFeedback gameFeedback_;  // Guarded by videoSettingsMutex_.
+#endif
     std::vector<DisplayInfo> displays_;
     int displayIndex_ = 0;
     uint32_t desktopPairRequest_ = 0;
@@ -738,6 +816,9 @@ void Host::RunVideo() {
     });
     int pendingConversions = 0;
     int nextSlot = 0;
+#if defined(OSMIUM_LINUX_GAME)
+    GameHostRate gameRate;
+#endif
     const auto drainConversion = [&]() {
         std::unique_lock lock(conversionMutex);
         conversionCv.wait(lock, [&] { return !conversionBusy && conversionJobs.empty(); });
@@ -777,6 +858,9 @@ void Host::RunVideo() {
                 request.desiredWidth = static_cast<uint16_t>(std::min(video::kMaxStreamWidth, request.desiredWidth * 2));
             }
             requested = ChooseProfile(pair ? *pair : displays_[displayIndex], limits_, request, relay);
+#if defined(OSMIUM_LINUX_GAME)
+            if (!pair) requested = gameRate.Select(requested, route, MobileTransport::NowMillis(), gameFeedback_);
+#endif
         }
         if (timing) overheadLockMs += std::chrono::duration<double, std::milli>(Clock::now() - settingsStart).count();
         const bool paired = pair.has_value();
@@ -886,15 +970,25 @@ void Host::RunVideo() {
         }
         ConvertResult result;
         bool haveResult = false;
-        if (pendingConversions >= 2 || (!captured && pendingConversions >= 1)) {
+        const bool mustDrain = pendingConversions >= 2 || (!captured && pendingConversions >= 1);
+#if defined(OSMIUM_LINUX_GAME)
+        const bool checkReady = pendingConversions > 0;
+#else
+        const bool checkReady = mustDrain;
+#endif
+        if (checkReady) {
             std::unique_lock lock(conversionMutex);
-            conversionCv.wait(lock, [&] { return !conversionResults.empty() || conversionStop; });
+            const auto ready = [&] { return !conversionResults.empty() || conversionStop; };
+            if (mustDrain) conversionCv.wait(lock, ready);
+#if defined(OSMIUM_LINUX_GAME)
+            else conversionCv.wait_for(lock, std::chrono::microseconds(700), ready);
+#endif
             if (!conversionResults.empty()) {
                 result = std::move(conversionResults.front());
                 conversionResults.pop_front();
                 haveResult = true;
+                --pendingConversions;
             }
-            --pendingConversions;
         }
         const auto encodeStart = Clock::now();
         const bool encodedOk = haveResult && result.ok && encoder_.SendConverted(result.slot, result.forceKey);
@@ -1078,8 +1172,14 @@ void Host::Process(const std::vector<uint8_t>& packet, uint64_t wireSequence) {
     case Type::Ping:
         if (const auto* ping = Packet<proto::PingPongPayload>(packet)) {
             auto pong = *ping;
-            if ((pong.hdr.flags & proto::kPingFlagHasTelemetry) && pong.hdr.reserved)
-                transport.RecordRttMs(pong.hdr.reserved);
+            if (pong.hdr.flags & proto::kPingFlagHasTelemetry) {
+                if (pong.hdr.reserved) transport.RecordRttMs(pong.hdr.reserved);
+#if defined(OSMIUM_LINUX_GAME)
+                const auto loss = ((pong.hdr.flags >> 1) & proto::kPingMaxLossSteps) * proto::kPingLossStepPermille;
+                std::lock_guard lock(videoSettingsMutex_);
+                gameFeedback_ = {MobileTransport::NowMillis(), transport.GetRoute(), pong.hdr.reserved, loss};
+#endif
+            }
             pong.hdr.flags = osmium::recovery::progressFlag;
             pong.hdr.reserved = osmium::recovery::Progress(frameId_.load(), audioSequence_.load());
             pong.hostTimeUs = MobileTransport::NowMicros();

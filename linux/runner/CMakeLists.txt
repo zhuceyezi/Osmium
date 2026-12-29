@@ -20,6 +20,9 @@ apply_standard_settings(${BINARY_NAME})
 
 # Add preprocessor definitions for the application ID.
 add_definitions(-DAPPLICATION_ID="${APPLICATION_ID}")
+if(OSMIUM_LINUX_GAME)
+  target_compile_definitions(${BINARY_NAME} PRIVATE OSMIUM_LINUX_GAME)
+endif()
 
 # Add dependency libraries. Add any application-specific dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter)

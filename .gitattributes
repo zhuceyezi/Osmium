@@ -3,6 +3,8 @@
 * text=auto
 scripts/winui/*.patch text eol=lf
 linux/*.sh text eol=lf
+linux/arch/PKGBUILD text eol=lf
+linux/com.osmium.game.desktop text eol=lf
 mac/macos/packaging/*.sh text eol=lf
 mac/macos/packaging/*.plist text eol=lf
 mac/macos/packaging/scripts/* text eol=lf

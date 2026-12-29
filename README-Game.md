@@ -31,3 +31,20 @@ dotnet build src/Osmium.App/Osmium.App.csproj -c Release -r win-x64 -p:Platform=
 ```
 
 打包脚本只读取构建输出，生成独立 ZIP。请使用空白构建目录，避免混入上一次运行的数据。
+
+## Arch Linux x86_64
+
+已配置 aleafy 源的电脑可执行 `sudo pacman -Syu osmium-game`。在应用菜单打开 **Osmium Game**，或运行 `osmium-game`。原版与游戏版分开保存设备信息和设置。登录凭据使用桌面环境的密钥环，请先解锁。
+
+Linux 版默认启用游戏优化。主机依据往返延迟和丢包调整码率，网络好转后逐步恢复。主控会更早请求缺失的关键帧分片，画面排队时优先显示最新解码帧。Windows 的手动档位和详细性能面板仅在 Windows 版提供。
+
+在 Arch 上从源码打包时，请使用保留符号链接的 Linux 检出目录，准备 Flutter 3.47.9、Rust、Clang、CMake、Ninja、Python 3、base-devel 和 PKGBUILD 中的运行库（FFmpeg 提供音视频库）。从仓库根目录执行。
+
+```bash
+git submodule update --init --recursive
+export OSMIUM_LINUX_GAME=1
+bash linux/flutter.sh pub get --enforce-lockfile
+bash linux/flutter.sh build linux --release --no-pub
+cd linux/arch
+makepkg --cleanbuild
+```

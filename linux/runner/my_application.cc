@@ -16,6 +16,12 @@
 #include <libayatana-appindicator/app-indicator.h>
 #endif
 
+#if defined(OSMIUM_LINUX_GAME)
+static constexpr char kDisplayName[] = "Osmium Game";
+#else
+static constexpr char kDisplayName[] = "Osmium";
+#endif
+
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
@@ -58,7 +64,8 @@ static void my_application_setup_tray(MyApplication* self) {
   gtk_menu_shell_append(GTK_MENU_SHELL(menu), separator);
   gtk_widget_show(separator);
 
-  GtkWidget* quit_item = gtk_menu_item_new_with_label("退出 Osmium");
+  g_autofree gchar* quit_label = g_strdup_printf("退出 %s", kDisplayName);
+  GtkWidget* quit_item = gtk_menu_item_new_with_label(quit_label);
   g_signal_connect(quit_item, "activate", G_CALLBACK(tray_quit), self);
   gtk_menu_shell_append(GTK_MENU_SHELL(menu), quit_item);
   gtk_widget_show(quit_item);
@@ -68,12 +75,12 @@ static void my_application_setup_tray(MyApplication* self) {
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
   AppIndicator* indicator = app_indicator_new(APPLICATION_ID,
-                                              "com.osmium.desktop",
+                                              APPLICATION_ID,
                                               APP_INDICATOR_CATEGORY_APPLICATION_STATUS);
 #pragma GCC diagnostic pop
   if (!indicator) return;
   app_indicator_set_status(indicator, APP_INDICATOR_STATUS_ACTIVE);
-  app_indicator_set_title(indicator, "Osmium");
+  app_indicator_set_title(indicator, kDisplayName);
   app_indicator_set_menu(indicator, GTK_MENU(menu));
   self->indicator = indicator;
 }
@@ -153,11 +160,11 @@ static void my_application_activate(GApplication* application) {
   if (use_header_bar) {
     GtkHeaderBar* header_bar = GTK_HEADER_BAR(gtk_header_bar_new());
     gtk_widget_show(GTK_WIDGET(header_bar));
-    gtk_header_bar_set_title(header_bar, "Osmium");
+    gtk_header_bar_set_title(header_bar, kDisplayName);
     gtk_header_bar_set_show_close_button(header_bar, TRUE);
     gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
   } else {
-    gtk_window_set_title(window, "Osmium");
+    gtk_window_set_title(window, kDisplayName);
   }
 
   gtk_window_set_default_size(window, 1280, 720);

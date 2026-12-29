@@ -112,6 +112,7 @@ void LinuxVideoDecoder::SetSurface(std::shared_ptr<LinuxFrameSink> surface) {
     if (surface_ == surface) return;
     surface_ = std::move(surface);
     hasSurface_.store(surface_ != nullptr);
+    ClearPendingLocked();
     if (codec_) avcodec_flush_buffers(codec_);
     waitForKey_.store(true);
 }
@@ -124,6 +125,8 @@ void LinuxVideoDecoder::Release() {
 }
 
 void LinuxVideoDecoder::ResetLocked() {
+    ClearPendingLocked();
+    av_frame_free(&latestFrame_);
     avcodec_free_context(&codec_);
     sws_freeContext(converter_);
     converter_ = nullptr;
@@ -151,13 +154,14 @@ bool LinuxVideoDecoder::OpenLocked(uint8_t codecId) {
 
 void LinuxVideoDecoder::RecoverCodec(bool hardRebuild) {
     std::lock_guard lock(mutex_);
+    ClearPendingLocked();
     if (hardRebuild) ResetLocked();
     else if (codec_) avcodec_flush_buffers(codec_);
     waitForKey_.store(true);
 }
 
 uint32_t LinuxVideoDecoder::DecodeAndRender(const AssembledVideoFrame& frame, uint32_t& decodeUs,
-                                          bool, uint64_t* renderedCaptureUs) {
+                                          bool hasBacklog, uint64_t* renderedCaptureUs) {
     const auto start = std::chrono::steady_clock::now();
     decodeUs = 0;
     std::lock_guard lock(mutex_);
@@ -172,13 +176,17 @@ uint32_t LinuxVideoDecoder::DecodeAndRender(const AssembledVideoFrame& frame, ui
     packet->pts = static_cast<int64_t>(frame.captureTimeUs);
     if (frame.isKeyFrame) {
         packet->flags |= AV_PKT_FLAG_KEY;
-        if (waitForKey_.exchange(false)) avcodec_flush_buffers(codec_);
+        if (waitForKey_.exchange(false)) {
+            ClearPendingLocked();
+            avcodec_flush_buffers(codec_);
+        }
     }
     if (avcodec_send_packet(codec_, packet.get()) < 0) {
+        ClearPendingLocked();
         waitForKey_.store(true);
         return 0;
     }
-    const uint32_t rendered = DrainLocked(renderedCaptureUs);
+    const uint32_t rendered = DrainLocked(renderedCaptureUs, hasBacklog && !frame.isKeyFrame);
     decodeUs = std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now() - start).count();
     return rendered;
@@ -190,7 +198,12 @@ uint32_t LinuxVideoDecoder::DrainPendingOutput(uint32_t& decodeUs, uint64_t* ren
     return codec_ && surface_ && !waitForKey_.load() ? DrainLocked(renderedCaptureUs) : 0;
 }
 
-uint32_t LinuxVideoDecoder::DrainLocked(uint64_t* renderedCaptureUs) {
+void LinuxVideoDecoder::ClearPendingLocked() {
+    if (latestFrame_) av_frame_unref(latestFrame_);
+    pendingOutput_.store(false, std::memory_order_relaxed);
+}
+
+uint32_t LinuxVideoDecoder::DrainLocked(uint64_t* renderedCaptureUs, [[maybe_unused]] bool hasBacklog) {
     std::unique_ptr<AVFrame, decltype(&FreeFrame)> raw(av_frame_alloc(), FreeFrame);
     if (!raw) return 0;
     uint32_t rendered = 0;
@@ -204,33 +217,55 @@ uint32_t LinuxVideoDecoder::DrainLocked(uint64_t* renderedCaptureUs) {
         if (raw->width <= 0 || raw->height <= 0 ||
             raw->width > kMaxDimension || raw->height > kMaxDimension ||
             raw->width * raw->height > kMaxPixels) continue;
-        converter_ = sws_getCachedContext(converter_, raw->width, raw->height,
-            static_cast<AVPixelFormat>(raw->format), raw->width, raw->height,
-            AV_PIX_FMT_RGBA, SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
-        if (!converter_) continue;
-
-        const int matrix = raw->colorspace == AVCOL_SPC_BT709 ? SWS_CS_ITU709 :
-            (raw->colorspace == AVCOL_SPC_BT2020_NCL ? SWS_CS_BT2020 : SWS_CS_DEFAULT);
-        const auto* coefficients = sws_getCoefficients(matrix);
-        sws_setColorspaceDetails(converter_, coefficients, raw->color_range == AVCOL_RANGE_JPEG,
-                                 coefficients, 1, 0, 1 << 16, 1 << 16);
-        auto frame = surface_->Acquire();
-        frame->width = raw->width;
-        frame->height = raw->height;
-        const auto bytes = static_cast<size_t>(frame->width) * frame->height * 4;
-        frame->rgba.resize(bytes + AV_INPUT_BUFFER_PADDING_SIZE);
-        uint8_t* pixels[4] = {frame->rgba.data()};
-        const int stride[4] = {raw->width * 4};
-        if (sws_scale(converter_, raw->data, raw->linesize, 0, raw->height, pixels, stride) != raw->height)
+#if defined(OSMIUM_LINUX_GAME)
+        if (!latestFrame_) latestFrame_ = av_frame_alloc();
+        if (latestFrame_) {
+            av_frame_unref(latestFrame_);
+            av_frame_move_ref(latestFrame_, raw.get());
+            if (!pendingOutput_.exchange(true, std::memory_order_relaxed))
+                pendingSince_ = std::chrono::steady_clock::now();
             continue;
-        width_.store(frame->width);
-        height_.store(frame->height);
-        if (renderedCaptureUs && raw->best_effort_timestamp > 0)
-            *renderedCaptureUs = raw->best_effort_timestamp;
-        surface_->Present(std::move(frame));
-        ++rendered;
+        }
+#endif
+        if (PresentLocked(*raw, renderedCaptureUs)) ++rendered;
     }
+#if defined(OSMIUM_LINUX_GAME)
+    if (pendingOutput_.load(std::memory_order_relaxed) &&
+        (!hasBacklog || width_.load() == 0 || waitForKey_.load() ||
+         std::chrono::steady_clock::now() - pendingSince_ >= std::chrono::milliseconds(8))) {
+        if (PresentLocked(*latestFrame_, renderedCaptureUs)) ++rendered;
+        ClearPendingLocked();
+    }
+#endif
     return rendered;
+}
+
+bool LinuxVideoDecoder::PresentLocked(const AVFrame& raw, uint64_t* renderedCaptureUs) {
+    converter_ = sws_getCachedContext(converter_, raw.width, raw.height,
+        static_cast<AVPixelFormat>(raw.format), raw.width, raw.height,
+        AV_PIX_FMT_RGBA, SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
+    if (!converter_) return false;
+
+    const int matrix = raw.colorspace == AVCOL_SPC_BT709 ? SWS_CS_ITU709 :
+        (raw.colorspace == AVCOL_SPC_BT2020_NCL ? SWS_CS_BT2020 : SWS_CS_DEFAULT);
+    const auto* coefficients = sws_getCoefficients(matrix);
+    sws_setColorspaceDetails(converter_, coefficients, raw.color_range == AVCOL_RANGE_JPEG,
+                             coefficients, 1, 0, 1 << 16, 1 << 16);
+    auto frame = surface_->Acquire();
+    frame->width = raw.width;
+    frame->height = raw.height;
+    const auto bytes = static_cast<size_t>(frame->width) * frame->height * 4;
+    frame->rgba.resize(bytes + AV_INPUT_BUFFER_PADDING_SIZE);
+    uint8_t* pixels[4] = {frame->rgba.data()};
+    const int stride[4] = {raw.width * 4};
+    if (sws_scale(converter_, raw.data, raw.linesize, 0, raw.height, pixels, stride) != raw.height)
+        return false;
+    width_.store(frame->width);
+    height_.store(frame->height);
+    if (renderedCaptureUs && raw.best_effort_timestamp > 0)
+        *renderedCaptureUs = raw.best_effort_timestamp;
+    surface_->Present(std::move(frame));
+    return true;
 }
 
 bool LinuxHasAv1Decoder() { return FindDecoder(static_cast<uint8_t>(proto::VideoCodecId::AV1)); }

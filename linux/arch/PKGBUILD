@@ -1,0 +1,45 @@
+# Package a release bundle produced by OSMIUM_LINUX_GAME=1 bash linux/flutter.sh.
+pkgname=osmium-game
+pkgver=${OSMIUM_GAME_VERSION:-1.4.1}
+pkgrel=${OSMIUM_GAME_RELEASE:-1}
+pkgdesc="Osmium remote desktop with low-latency game streaming"
+arch=('x86_64')
+url='https://github.com/OsmiumRemote/Osmium'
+license=('Apache-2.0')
+depends=(
+  'at-spi2-core' 'bash' 'cairo' 'fontconfig' 'glib2' 'glibc' 'gtk3' 'hicolor-icon-theme'
+  'libavcodec.so' 'libavutil.so' 'libayatana-appindicator' 'libei' 'libepoxy'
+  'libgcc' 'libpipewire' 'libpulse' 'libsecret' 'libstdc++' 'libswscale.so'
+  'libx11' 'libxcb' 'libxfixes' 'libxkbcommon' 'libxrandr' 'libxtst' 'pango'
+  'webkit2gtk-4.1'
+)
+options=('!strip' '!debug')
+
+package() {
+  local root=${OSMIUM_GAME_ROOT:-"$startdir/../.."}
+  local bundle="$root/linux/build/flutter-project-game/build/linux/x64/release/bundle"
+  local app="$pkgdir/usr/lib/$pkgname"
+  local licenses="$pkgdir/usr/share/licenses/$pkgname"
+  local required
+  for required in data/icudtl.dat lib/libapp.so lib/libflutter_linux_gtk.so \
+                  lib/libosmium_h3.so lib/libosmium_linux_engine.so \
+                  lib/libflutter_secure_storage_linux_plugin.so; do
+    if [[ ! -s "$bundle/$required" ]]; then
+      error "Incomplete Osmium Game release bundle, missing $required"
+      return 1
+    fi
+  done
+  install -Dm755 "$bundle/$pkgname" "$app/$pkgname"
+  cp -a "$bundle/data" "$bundle/lib" "$app/"
+  install -d "$pkgdir/usr/bin"
+  printf '%s\n' '#!/usr/bin/bash' 'exec /usr/lib/osmium-game/osmium-game "$@"' > "$pkgdir/usr/bin/$pkgname"
+  chmod 755 "$pkgdir/usr/bin/$pkgname"
+  install -Dm644 "$root/linux/com.osmium.game.desktop" \
+    "$pkgdir/usr/share/applications/com.osmium.game.desktop"
+  install -Dm644 "$root/assets/osmium_logo.png" \
+    "$pkgdir/usr/share/icons/hicolor/512x512/apps/com.osmium.game.png"
+  install -Dm644 "$root/LICENSE" "$licenses/LICENSE"
+  install -Dm644 "$root/NOTICE" "$licenses/NOTICE"
+  install -Dm644 "$root/native/deps/opus/COPYING" "$licenses/Opus.txt"
+  install -Dm644 "$root/mobile/third_party/mbedtls/LICENSE" "$licenses/MbedTLS.txt"
+}

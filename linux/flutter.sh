@@ -4,6 +4,10 @@ set -euo pipefail
 platform=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 shared="$platform/../mac"
 project="$platform/build/flutter-project"
+game=${OSMIUM_LINUX_GAME:-0}
+if [[ $game == 1 ]]; then
+  project="$platform/build/flutter-project-game"
+fi
 
 mkdir -p -- "$project/linux/flutter"
 for name in pubspec.yaml pubspec.lock analysis_options.yaml l10n.yaml; do
@@ -56,9 +60,17 @@ elif [[ -L "$project/test" ]]; then
 fi
 
 # Keep Flutter-generated files in the build workspace and native sources in linux/.
-for name in CMakeLists.txt engine runner; do
+for name in engine runner; do
   ln -sfnT -- "$platform/$name" "$project/linux/$name"
 done
+if [[ $game == 1 ]]; then
+  sed -e 's/\r$//' \
+      -e 's/^set(BINARY_NAME "osmium")$/set(BINARY_NAME "osmium-game")/' \
+      -e 's/^set(APPLICATION_ID "com.osmium.desktop")$/set(APPLICATION_ID "com.osmium.game")\nset(OSMIUM_LINUX_GAME ON)/' \
+      "$platform/CMakeLists.txt" > "$project/linux/CMakeLists.txt"
+else
+  ln -sfnT -- "$platform/CMakeLists.txt" "$project/linux/CMakeLists.txt"
+fi
 ln -sfnT -- "$platform/flutter/CMakeLists.txt" "$project/linux/flutter/CMakeLists.txt"
 
 cd -- "$project"

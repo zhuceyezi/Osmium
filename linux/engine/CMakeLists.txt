@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.22)
 project(osmium_linux_engine LANGUAGES C CXX)
 
+option(OSMIUM_LINUX_GAME "Build the Linux game streaming edition" OFF)
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -55,6 +57,9 @@ target_include_directories(osmium_linux_engine PUBLIC "${CMAKE_CURRENT_SOURCE_DI
 target_link_libraries(osmium_linux_engine PRIVATE mbedtls mbedx509 mbedcrypto opus
   PkgConfig::GTK3 PkgConfig::FFMPEG PkgConfig::XDESKTOP PkgConfig::PULSE Threads::Threads util ${CMAKE_DL_LIBS})
 target_link_options(osmium_linux_engine PRIVATE -Wl,--no-undefined)
+if(OSMIUM_LINUX_GAME)
+  target_compile_definitions(osmium_linux_engine PRIVATE OSMIUM_LINUX_GAME OSMIUM_MOBILE_GAME=1)
+endif()
 
 if(WAYLAND_HOST_FOUND)
   target_sources(osmium_linux_engine PRIVATE WaylandDesktop.cpp WaylandCapture.cpp)

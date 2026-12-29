@@ -15,6 +15,9 @@ cmake_policy(SET CMP0063 NEW)
 
 # Load bundled libraries from the lib/ directory relative to the binary.
 set(CMAKE_INSTALL_RPATH "$ORIGIN/lib")
+if(OSMIUM_LINUX_GAME)
+  add_link_options("LINKER:--as-needed" "LINKER:-z,relro" "LINKER:-z,now")
+endif()
 
 # Root filesystem for cross-building.
 if(FLUTTER_TARGET_PLATFORM_SYSROOT)
@@ -77,6 +80,13 @@ set_target_properties(${BINARY_NAME}
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
 include(flutter/generated_plugins.cmake)
+
+# Flutter copies the compiled plugin directly into bundle/lib. Resolve its
+# Flutter runtime beside it, without retaining a path to the build directory.
+if(OSMIUM_LINUX_GAME AND TARGET flutter_secure_storage_linux_plugin)
+  set_target_properties(flutter_secure_storage_linux_plugin PROPERTIES
+    BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "$ORIGIN")
+endif()
 
 # Clang 21 deprecates the literal-operator spelling in the plugin's JSON header.
 if(TARGET flutter_secure_storage_linux_plugin AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang"
@@ -141,8 +151,9 @@ if(NOT CMAKE_BUILD_TYPE MATCHES "Debug")
 endif()
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-get_filename_component(H3_PROJECT "${CMAKE_CURRENT_LIST_FILE}" REALPATH)
-get_filename_component(H3_PROJECT_DIR "${H3_PROJECT}" DIRECTORY)
+# Both Flutter workspaces link the native engine from the source checkout.
+get_filename_component(ENGINE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/engine" REALPATH)
+get_filename_component(H3_PROJECT_DIR "${ENGINE_SOURCE_DIR}" DIRECTORY)
 set(H3_RUNTIME "${CMAKE_CURRENT_BINARY_DIR}/libosmium_h3.so")
 add_custom_target(osmium_http3 ALL
   COMMAND "${Python3_EXECUTABLE}" "${H3_PROJECT_DIR}/../native/osmium-h3/build.py"

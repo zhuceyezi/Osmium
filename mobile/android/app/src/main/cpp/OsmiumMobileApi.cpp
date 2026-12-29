@@ -49,6 +49,12 @@
 
 namespace
 {
+#if defined(OSMIUM_MOBILE_GAME)
+    constexpr bool kGameClient = true;
+#else
+    constexpr bool kGameClient = false;
+#endif
+
     using namespace osmium::mobile;
 
     constexpr int32_t kHostDisplaySettingsEvent = 10;
@@ -413,7 +419,7 @@ namespace
             uint64_t nowMs = MobileTransport::NowMillis();
             ctx->MaybeSendInputStateSync(nowMs);
 
-            if (nowMs - lastKeyNackCheckMs >= 15ULL &&
+            if (nowMs - lastKeyNackCheckMs >= (kGameClient ? 5ULL : 15ULL) &&
                 ctx->transport->GetRoute() != static_cast<int32_t>(TransportRoute::CloudRelay))
             {
                 lastKeyNackCheckMs = nowMs;
@@ -424,14 +430,21 @@ namespace
                 const size_t nackBytes = ctx->reassembler.CollectKeyframeNack(nowMs, rttMs, nack, firstAttempt, lan);
                 if (nackBytes > 0)
                 {
-                    if (ctx->diagnostics.enabled.load(std::memory_order_relaxed))
-                        ctx->diagnostics.keyframeNacks.fetch_add(1, std::memory_order_relaxed);
-                    ctx->transport->SendEncrypted(osmium::proto::AppPacketType::VideoKeyChunkNack, &nack, nackBytes);
-                    if (firstAttempt)
+                    const bool sent = ctx->transport->SendEncrypted(
+                        osmium::proto::AppPacketType::VideoKeyChunkNack, &nack, nackBytes);
+                    if (sent || !kGameClient)
                     {
-                        ctx->activeKeyNackUntilMs.store(
-                            nowMs + std::clamp<uint64_t>(static_cast<uint64_t>(rttMs) + 220ULL, 260ULL, 650ULL),
-                            std::memory_order_relaxed);
+#if defined(OSMIUM_MOBILE_GAME)
+                        ctx->reassembler.MarkKeyframeNackSent(nack.frameId, nowMs);
+#endif
+                        if (ctx->diagnostics.enabled.load(std::memory_order_relaxed))
+                            ctx->diagnostics.keyframeNacks.fetch_add(1, std::memory_order_relaxed);
+                        if (firstAttempt)
+                        {
+                            ctx->activeKeyNackUntilMs.store(
+                                nowMs + std::clamp<uint64_t>(static_cast<uint64_t>(rttMs) + 220ULL, 260ULL, 650ULL),
+                                std::memory_order_relaxed);
+                        }
                     }
                 }
             }
@@ -481,7 +494,7 @@ namespace
                 break;
             }
 
-            int r = ctx->transport->ReceiveEncrypted(plain, 8);
+            int r = ctx->transport->ReceiveEncrypted(plain, kGameClient ? 5 : 8);
             if (r < 0)
             {
                 ctx->sessionActive.store(false, std::memory_order_release);
@@ -951,8 +964,9 @@ namespace
             uint64_t queueSpanMs = 0;
             uint32_t gateDropped = 0;
             const uint64_t rttMs = static_cast<uint64_t>(ctx->transport->GetLastRttMs());
-            const uint64_t reorderGraceMs =
-                std::clamp<uint64_t>(rttMs / 2ULL + 25ULL, 25ULL, 140ULL);
+            const uint64_t reorderGraceMs = kGameClient
+                ? std::clamp<uint64_t>(rttMs / 2ULL + 8ULL, 12ULL, 90ULL)
+                : std::clamp<uint64_t>(rttMs / 2ULL + 25ULL, 25ULL, 140ULL);
             const int waitMs = ctx->decoder.HasInFlightFrames() ? pendingPollMs : 30;
             {
                 std::unique_lock<std::mutex> lock(ctx->frameQueueMutex);
@@ -981,7 +995,8 @@ namespace
                 }
 #endif
                 hasFrame = ctx->decodeGate.SelectNext(
-                    ctx->frameQueue, MobileTransport::NowMillis(), gateDropped, frame, reorderGraceMs);
+                    ctx->frameQueue, MobileTransport::NowMillis(), gateDropped, frame,
+                    reorderGraceMs, kGameClient ? 3 : osmium::kVideoMaxOrderedBacklog);
                 gateWaiting = ctx->decodeGate.waitingForKeyframe;
                 queuedAfterPop = ctx->frameQueue.size();
                 if (queuedAfterPop) queuedHead = ctx->frameQueue.front().frameId;
@@ -1008,17 +1023,16 @@ namespace
                 }
             }
 
-            // Trigger backlog-catchup IDR only on genuine time-span latency buildup (>= 250ms) or
-            // near-full queue, with a long cooldown so high-FPS hosts (e.g. 120/240fps) never
-            // self-trigger continuous IDR storms when the phone display runs at 60-120Hz.
+            // Use the capture time span as well as queue size so a fast stream does
+            // not trigger recovery just because several frames arrive close together.
             const bool severeBacklog =
                 !gateWaiting &&
-                ((queueSpanMs >= 250ULL && queuedAfterPop >= 12) ||
+                ((queueSpanMs >= (kGameClient ? 90ULL : 250ULL) && queuedAfterPop >= (kGameClient ? 6 : 12)) ||
                     queuedAfterPop >= (osmium::kVideoMaxQueuedFrames * 3) / 4);
             if (severeBacklog)
             {
                 const uint64_t nowMs = MobileTransport::NowMillis();
-                const uint64_t backlogCooldownMs = std::max<uint64_t>(1500ULL, rttMs * 4ULL);
+                const uint64_t backlogCooldownMs = std::max<uint64_t>(kGameClient ? 650ULL : 1500ULL, rttMs * 4ULL);
                 if (lastBacklogIdrMs == 0 || (nowMs - lastBacklogIdrMs) >= backlogCooldownMs)
                 {
                     lastBacklogIdrMs = nowMs;

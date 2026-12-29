@@ -47,6 +47,9 @@ namespace osmium::mobile
         // outFirstAttempt is set for the first round of that keyframe.
         size_t CollectKeyframeNack(uint64_t nowMs, uint32_t rttMs, proto::VideoKeyChunkNackPayload& out,
                                    bool& outFirstAttempt, bool lan = false);
+#if defined(OSMIUM_MOBILE_GAME)
+        void MarkKeyframeNackSent(uint32_t frameId, uint64_t nowMs);
+#endif
 
         uint32_t FecRecoveredChunks() const { return m_FecRecoveredChunks; }
 
@@ -75,6 +78,9 @@ namespace osmium::mobile
             uint64_t firstSeenMs = 0;
             uint64_t lastChunkMs = 0;
             uint64_t lastNackMs = 0;
+#if defined(OSMIUM_MOBILE_GAME)
+            uint64_t lastNackProbeMs = 0;
+#endif
             uint8_t nackAttempts = 0;
             uint32_t chunkStride = 0;
             uint32_t lastChunkSize = 0;
