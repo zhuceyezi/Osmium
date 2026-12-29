@@ -5,6 +5,8 @@
 #include "OsmiumProtocol.h"
 #include "SessionHealth.h"
 #include "VideoDecodeGate.h"
+#include "GameTuning.h"
+#include "GameVideoPolicy.h"
 #include "VideoKeyframeRepair.h"
 #include "WanVideoPolicy.h"
 #include "VideoStreamLimits.h"
@@ -386,6 +388,7 @@ namespace
         uint32_t migration = 0;
         int32_t bitrateKbps = 0;
         uint32_t lossPermille = 0;
+        int fps = 60;
         int frameDisplay = 0;
         uint16_t width = 0;
         uint16_t height = 0;
@@ -420,6 +423,7 @@ namespace
 
     struct HostSessionContext
     {
+        game::MetricsSnapshot gameMetrics;
         const uint64_t sessionStartUs = NowMicros();
         OsmiumTransport* transport = nullptr;
         std::atomic<OsmiumTransport*> audioTransport{nullptr};
@@ -2078,6 +2082,8 @@ namespace
             lastRelayResyncMs = 0;
             ctx->videoFec.Reset();
             wanPacer.nextSendUs = 0;
+            gameWindow = {};
+            ctx->gameMetrics.Publish({}, 0);
             cancel.store(false, std::memory_order_release);
         }
 
@@ -2153,6 +2159,19 @@ namespace
 
                 const video::InitialLanFramePacer startup(isLanRoute, frameId, ep.isKeyFrame,
                     payload.size(), totalChunks + parityTotal);
+                const bool gaming = game::Mode() != game::Original;
+                const size_t packetCount = totalChunks + parityTotal;
+                const uint64_t spreadUs = gaming && isLanRoute && frameId > 1
+                    ? game::LanSpreadUs(payload.size() + parityTotal * maxChunkPayload, job.fps,
+                                        congLevel > 0 || job.lossPermille >= 10)
+                    : 0;
+                const uint64_t spreadStartUs = spreadUs ? NowMicros() : 0;
+                const auto paceLan = [&](size_t index)
+                {
+                    if (spreadUs && index && index % 4 == 0)
+                        timer.WaitUntilUs(spreadStartUs + index * spreadUs / packetCount);
+                    else startup.Wait(index);
+                };
                 const bool paceWan = !isLanRoute && (!isRelayRoute || (totalChunks > 1 && job.bitrateKbps >= 3000));
                 const uint64_t wanRateKbps = isRelayRoute
                                                  ? (std::max)(uint64_t{6000}, static_cast<uint64_t>(job.bitrateKbps) * 2)
@@ -2196,7 +2215,7 @@ namespace
                         size_t offset = ci * maxChunkPayload;
                         size_t sliceLen = std::min(maxChunkPayload, payload.size() - offset);
 
-                        startup.Wait(ci);
+                        paceLan(ci);
                         if (paceWan)
                         {
                             Pace(sizeof(proto::VideoChunkHeader) + sliceLen,
@@ -2253,7 +2272,7 @@ namespace
                         {
                             if (!OnPath(job)) break;
                             const size_t shardBytes = fecPlan.shardBytes;
-                            startup.Wait(totalChunks + pi);
+                            paceLan(totalChunks + pi);
                             if (paceWan)
                             {
                                 Pace(sizeof(proto::VideoFecHeader) + shardBytes, wanRateKbps, ipv6);
@@ -2284,7 +2303,8 @@ namespace
                     }
                     if (pass + 1 < passCount && OnPath(job))
                     {
-                        const uint64_t passGapEndUs = NowMicros() + (isLanRoute ? 600ULL : 8000ULL);
+                        const uint64_t wanGapUs = gaming ? std::clamp(250000 / job.fps, 1000, 4000) : 8000;
+                        const uint64_t passGapEndUs = NowMicros() + (isLanRoute ? 600ULL : wanGapUs);
                         timer.WaitUntilUs(passGapEndUs);
                     }
                 }
@@ -2347,6 +2367,35 @@ namespace
             }
             if (sentAnyPacket)
             {
+                if (game::Mode() != game::Original)
+                {
+                    const auto sentUs = NowMicros();
+                    auto& window = gameWindow;
+                    if (!window.startUs) window.startUs = sentUs;
+                    window.captureUs += job.captureEndUs - job.captureStartUs;
+                    window.encodeUs += job.encodedUs - job.encodeStartUs;
+                    window.queueUs += sendStartUs - job.encodedUs;
+                    window.sendUs += sentUs - sendStartUs;
+                    ++window.samples;
+                    for (const auto& packet : job.packets)
+                    {
+                        if (packet.averageQp < 0) continue;
+                        window.qpSum += packet.averageQp;
+                        ++window.qpSamples;
+                    }
+                    if (sentUs - window.startUs >= 500000)
+                    {
+                        game::HostMetrics metrics;
+                        metrics.captureUs = static_cast<uint32_t>(window.captureUs / window.samples);
+                        metrics.encodeUs = static_cast<uint32_t>(window.encodeUs / window.samples);
+                        metrics.queueUs = static_cast<uint32_t>(window.queueUs / window.samples);
+                        metrics.sendUs = static_cast<uint32_t>(window.sendUs / window.samples);
+                        if (window.qpSamples)
+                            metrics.qpTenths = static_cast<int32_t>(window.qpSum * 10 / window.qpSamples + 0.5);
+                        ctx->gameMetrics.Publish(metrics, sentUs / 1000);
+                        window = {};
+                    }
+                }
                 if (!waitingForPipelineKeyframe && !(job.colorFlags & proto::kVideoFlagDesktopPair) &&
                     ctx->captureDisplayIndex.load() != job.frameDisplay)
                 {
@@ -2367,6 +2416,13 @@ namespace
                 std::lock_guard lock(statsMutex);
                 stats.sendFailures += failures;
             }
+            // Share the same packet pacer with repairs, but service only one
+            // short repair slice before allowing the next video job through.
+            if (game::Mode() && !isRelayRoute && OnPath(job))
+            {
+                failures = 0;
+                Repair(job);
+            }
         }
 
         std::atomic<uint64_t> trafficBytes{0};
@@ -2375,6 +2431,13 @@ namespace
         bool qsvRecoveryPending = false;
 
     private:
+        struct
+        {
+            uint64_t startUs = 0, captureUs = 0, encodeUs = 0, queueUs = 0, sendUs = 0;
+            unsigned samples = 0, qpSamples = 0;
+            double qpSum = 0;
+        } gameWindow;
+
         void Pace(size_t appPayloadBytes, uint64_t paceRateKbps, bool ipv6)
         {
             timer.WaitUntilUs(wanPacer.nextSendUs);
@@ -2421,28 +2484,38 @@ namespace
             const bool ipv6 = routeNow == static_cast<int32_t>(TransportRoute::PublicIPv6);
             const uint32_t maxPerPass = isLanNow ? 64U : (congNow >= 2 ? 20U : 32U);
             const uint64_t nackRateKbps = video::WanPacingRateKbps(job.bitrateKbps, congNow);
-            const uint64_t nackPassCapUs = NowMicros() + 60000ULL;
+            const bool gaming = game::Mode() != game::Original;
+            const auto sliceUs = gaming ? std::clamp(500000 / job.fps, 1500, 8000) : 60000;
+            const uint64_t nackPassCapUs = NowMicros() + sliceUs;
             std::vector<uint8_t> seenChunk(keySnap.totalChunks, 0);
             uint32_t retxCount = 0;
             uint32_t retransmits = 0;
             uint64_t nextLanSendUs = NowMicros();
+            HostSessionContext::PendingKeyNackRequest remainder{keySnap.frameId};
             for (const auto& req : nacksToServe)
             {
                 if (req.frameId != keySnap.frameId || keySnap.totalChunks == 0) continue;
                 for (uint16_t ci : req.chunkIndices)
                 {
                     if (!OnPath(job)) return;
-                    if (retxCount >= maxPerPass) break;
-                    if (keySnap.totalRetransmittedChunks + retxCount >= kMaxRetxChunksPerKeyFrame) break;
+                    if (keySnap.totalRetransmittedChunks + retxCount + remainder.chunkIndices.size() >=
+                        kMaxRetxChunksPerKeyFrame) break;
                     if (ci >= keySnap.totalChunks || seenChunk[ci]) continue;
                     seenChunk[ci] = 1;
+                    if (gaming && (retxCount >= maxPerPass ||
+                        (retxCount && (paceNack ? wanPacer.ReadyAt(NowMicros()) : NowMicros()) >= nackPassCapUs)))
+                    {
+                        remainder.chunkIndices.push_back(ci);
+                        continue;
+                    }
+                    if (retxCount >= maxPerPass) break;
                     const size_t offset = static_cast<size_t>(ci) * keySnap.maxChunkPayload;
                     if (offset >= keySnap.data.size()) continue;
                     const size_t sliceLen = std::min(keySnap.maxChunkPayload, keySnap.data.size() - offset);
 
                     if (paceNack)
                     {
-                        if (wanPacer.ReadyAt(NowMicros()) >= nackPassCapUs) break;
+                        if (!gaming && wanPacer.ReadyAt(NowMicros()) >= nackPassCapUs) break;
                         Pace(sizeof(proto::VideoChunkHeader) + sliceLen, nackRateKbps, ipv6);
                     }
                     else if (isLanNow && retxCount > 0)
@@ -2475,7 +2548,13 @@ namespace
                     if (SendPacket(job, proto::AppPacketType::VideoChunk)) ++retransmits;
                     ++retxCount;
                 }
-                if (retxCount >= maxPerPass) break;
+                if (!gaming && retxCount >= maxPerPass) break;
+            }
+            if (!remainder.chunkIndices.empty())
+            {
+                std::lock_guard lock(ctx->keyNackMutex);
+                if (ctx->lastKeyCache.frameId == remainder.frameId && ctx->pendingKeyNacks.size() < 4)
+                    ctx->pendingKeyNacks.push_front(std::move(remainder));
             }
             if (retxCount > 0)
             {
@@ -2515,6 +2594,11 @@ namespace
             uint64_t startedUs = 0;
             uint64_t preparedUs = 0;
             uint64_t encodedUs = 0;
+            uint32_t bytes = 0;
+            float qp = -1;
+            int motion = -1;
+            bool keyFrame = false;
+            proto::VideoCodecId codecId = proto::VideoCodecId::H264;
         };
 
         explicit HostVideoPipeline(HostSessionContext* ctx)
@@ -2551,19 +2635,28 @@ namespace
             else encoder.UpdateBitrate(kbps);
         }
 
-        void RequestRepair(int32_t route, uint32_t migration, int32_t bitrateKbps, bool privacyActive)
+        void RequestRepair(int32_t route, uint32_t migration, int32_t bitrateKbps, int fps, bool privacyActive)
         {
             HostVideoDelivery repair;
             repair.privacyActive = privacyActive;
             repair.route = route;
             repair.migration = migration;
             repair.bitrateKbps = bitrateKbps;
+            repair.fps = fps;
             delivery.Submit(std::move(repair));
         }
 
         bool Parallel() const { return worker->stage.Threaded() && worker->codec.CanPipelineEncoding(); }
         bool AsyncDelivery() const { return delivery.Threaded(); }
         bool WaitingToSend() const { return handingOff.load(std::memory_order_acquire); }
+        bool HasSendBacklog() { return delivery.HasQueuedJob(); }
+        bool IdleForRepair() { return (!pending || worker->stage.Idle()) && delivery.Idle(); }
+
+        bool EncoderBusy(uint64_t nowUs)
+        {
+            // A genuinely stuck encoder must still reach the existing watchdog.
+            return pending && nowUs - completion.startedUs < 100000 && !worker->stage.Idle();
+        }
 
         void Submit(HostVideoDelivery&& job, const CapturedFrame& frame, AVPixelFormat inputFormat)
         {
@@ -2643,6 +2736,15 @@ namespace
             completion.encodedUs = NowMicros();
             if (!completion.ok || job.packets.empty()) return;
             completion.packets = static_cast<uint32_t>(job.packets.size());
+            if (game::Mode())
+            {
+                const auto& last = job.packets.back();
+                completion.bytes = last.encodedBytes;
+                completion.qp = last.averageQp;
+                completion.motion = last.motionPermille;
+                completion.keyFrame = last.isKeyFrame;
+                completion.codecId = last.codecId;
+            }
             job.encodedUs = completion.encodedUs;
             if (session->callbacks.onVideoFrame)
             {
@@ -2662,7 +2764,7 @@ namespace
             }
             if (!sender.OnPath(job)) return;
             handingOff.store(true, std::memory_order_release);
-            delivery.Submit(std::move(job));
+            delivery.Submit(std::move(job), game::Mode() != game::Original);
             handingOff.store(false, std::memory_order_release);
         }
 
@@ -2747,7 +2849,14 @@ namespace
         uint64_t lastDrainSkipMs = 0;
         uint64_t lastIdleEncodeMs = 0;
         int activeWanProfile = video::kWanFullProfile;
+        int activeGameProfile = game::Mode();
+        game::SceneLoad sceneLoad;
+        game::FrameClock gameClock;
+        uint64_t deferredCaptureUs = 0;
+        uint64_t deferredRevision = 0;
+        unsigned coalescedFrames = 0;
         video::VideoMode h264RecoveryLimit{};
+        game::RecoveryProbe h264Probe;
         int32_t drainSkipFrames = 0;
         bool lastPrivacyActivity = false;
         bool lastEncodedSecureDesktop = false;
@@ -2799,6 +2908,10 @@ namespace
             HostVideoProgress::Scope step(ctx->videoLoopProgress, "configure");
             pipeline.Reset();
             ctx->sharedNvencDevice.store(false, std::memory_order_relaxed);
+            activeGameProfile = game::Mode();
+            sceneLoad = {};
+            deferredCaptureUs = 0;
+            gameClock = {};
             ++pipelineGeneration;
             pipelineFailReason.clear();
             int dispIdx = 0;
@@ -2960,7 +3073,7 @@ namespace
                 preserveCongestion = true;
             }
             openBitrateKbps = std::min(openBitrateKbps, settings.bitrateKbps);
-            const int nextWanProfile = isWanP2p
+            const int nextWanProfile = (isWanP2p || (isRelay && activeGameProfile))
                 ? video::SelectWanVideoProfile(activeWanProfile, openBitrateKbps, allowProfileIncrease,
                                                settings.bitrateKbps)
                 : video::kWanFullProfile;
@@ -3007,7 +3120,7 @@ namespace
             }
             if (nextWanProfile < video::kWanFullProfile)
             {
-                const auto& profile = video::kWanVideoProfiles[nextWanProfile];
+                const auto profile = game::ProfileLimits(nextWanProfile, activeGameProfile);
                 int profileW = profile.width;
                 int profileH = profile.height;
                 orientBox(profileW, profileH);
@@ -3021,6 +3134,7 @@ namespace
             const int outW = std::max(2, static_cast<int>(capW * scale) & ~1);
             const int outH = std::max(2, static_cast<int>(capH * scale) & ~1);
             video::VideoMode mode{outW, outH, outFps};
+            h264Probe.target = mode;
             if ((codecPref == 0 || codecPref == 1) && h264RecoveryLimit.width > 0)
             {
                 mode = video::FitVideoMode(mode, h264RecoveryLimit.width, h264RecoveryLimit.height);
@@ -3119,6 +3233,7 @@ namespace
                  mode.fps != attemptedMode.fps))
             {
                 h264RecoveryLimit = mode;
+                h264Probe.Reduced(NowMillis());
                 OSM_LOG_WARN("H.264 encoder opened at %dx%d @ %d fps after %dx%d @ %d fps failed",
                              mode.width, mode.height, mode.fps,
                              attemptedMode.width, attemptedMode.height, attemptedMode.fps);
@@ -3139,7 +3254,8 @@ namespace
             OSM_LOG_INFO("Host video path generation=%llu sharedNvenc=%d gdiInput=%d asyncEncode=%d asyncSend=%d",
                          boundDuplication, sharedNvenc ? 1 : 0, temporaryGdiInput ? 1 : 0, pipeline.Parallel() ? 1 : 0,
                          pipeline.AsyncDelivery() ? 1 : 0);
-            if (isWanP2p && (!pipelineInitialized || nextWanProfile != activeWanProfile))
+            if ((isWanP2p || (isRelay && activeGameProfile)) &&
+                (!pipelineInitialized || nextWanProfile != activeWanProfile))
             {
                 OSM_LOG_INFO("WAN stream profile: %dx%d @ %d fps, target %d kbps",
                              ctx->Encoder().GetOutWidth(), ctx->Encoder().GetOutHeight(), mode.fps, openBitrateKbps);
@@ -3210,6 +3326,7 @@ namespace
             const auto reduced = video::LowerH264Resolution(current);
             if (reduced.width == current.width && reduced.height == current.height) return false;
             h264RecoveryLimit = reduced;
+            h264Probe.Reduced(NowMillis());
             OSM_LOG_WARN("H.264 video recovery (%s): %dx%d @ %d fps -> %dx%d @ %d fps",
                          reason, current.width, current.height, current.fps, reduced.width, reduced.height, reduced.fps);
             return true;
@@ -3398,6 +3515,11 @@ namespace
                 avgEncodeMs = (avgEncodeMs * 0.85) + (encMs * 0.15);
                 if (result.packets > 0)
                 {
+                    if (activeGameProfile && result.updated && !result.keyFrame)
+                    {
+                        sceneLoad.Observe(NowMillis(), activeFps, effectiveBitrateKbps,
+                                          encodeEndUs - encStartUs, result.bytes, result.qp, result.motion, result.codecId);
+                    }
                     updatedSinceFeedback |= result.updated;
                     if (result.updated) ++producedFrames;
                     consecutiveEncodesWithoutOutput = 0;
@@ -3490,6 +3612,8 @@ namespace
             uint64_t loopStartUs = NowMicros();
             ctx->videoLoopProgress.Set("control", loopStartUs / 1000);
             uint64_t priorHandoffUs = 0;
+            // The capture and NVENC calls can block each other inside a shared
+            // D3D device. Run the encoder watchdog before entering that device.
             if (sharedNvenc)
             {
                 if (!finishEncoding()) return;
@@ -3709,10 +3833,10 @@ namespace
                 std::lock_guard lock(ctx->keyNackMutex);
                 pendingRepairs = !ctx->pendingKeyNacks.empty();
             }
-            if (pendingRepairs)
+            if (pendingRepairs && (!activeGameProfile || pipeline.IdleForRepair()))
             {
                 if (!finishEncoding()) return;
-                pipeline.RequestRepair(route, migration, effectiveBitrateKbps, lastPrivacyActivity);
+                pipeline.RequestRepair(route, migration, effectiveBitrateKbps, activeFps, lastPrivacyActivity);
             }
 
             const bool ipv6Route = route == static_cast<int32_t>(TransportRoute::PublicIPv6);
@@ -3985,10 +4109,14 @@ namespace
                         const uint32_t probeLoss = wanP2pRoute ? wanLossPermille : lossPermille;
                         const auto probePath = relayRoute ? video::BitrateProbePath::Relay :
                             (lanRoute ? video::BitrateProbePath::Lan : video::BitrateProbePath::Wan);
+                        const bool accelerateComplexScene = activeGameProfile && hadUpdates &&
+                            sceneLoad.CanProbe(nowMs) && !pipeline.HasSendBacklog() &&
+                            !probeLoss && !ctx->congestionLevel.load(std::memory_order_relaxed);
                         const int32_t nextKbps = bitrateProbe.Observe(nowMs, rttMs, probeLoss, offeredVideoKbps,
                             effectiveBitrateKbps, ctx->Encoder().GetActiveBitrateKbps(),
                             relayRoute ? relayGuard.Ceiling(nowMs, configuredBitrateKbps) : configuredBitrateKbps,
-                            bitrateChangeForcesIdr, sendPressure, probePath, requestedFps > 60 && hadUpdates);
+                            bitrateChangeForcesIdr, sendPressure, probePath, requestedFps > 60 && hadUpdates,
+                            accelerateComplexScene);
                         if (nextKbps != effectiveBitrateKbps)
                         {
                             effectiveBitrateKbps = nextKbps;
@@ -4007,16 +4135,31 @@ namespace
                 baselineRttMs != 0 && lastFeedbackMs != 0 && nowMs - lastFeedbackMs < 1300 &&
                 !sendPressure && !ipv6LossRecovery && !highRttMildStreak &&
                 (!lastCongestionCutMs || nowMs - lastCongestionCutMs >= 4000);
-            const int wantedWanProfile = (!lanRoute && !relayRoute)
+            const int wantedWanProfile = (!lanRoute && (!relayRoute || activeGameProfile))
                 ? video::SelectWanVideoProfile(activeWanProfile, effectiveBitrateKbps, allowProfileIncrease,
                                                configuredBitrateKbps)
                 : video::kWanFullProfile;
-            const bool profileChanged = wantedWanProfile != activeWanProfile;
+            const bool profileChanged = wantedWanProfile != activeWanProfile || activeGameProfile != game::Mode();
             const bool bitrateReopen = !ctx->Encoder().SupportsRuntimeBitrate() && effectiveBitrateKbps != activeKbps &&
                 (severeDropReady || reopenElapsedMs >= 1150ULL);
-            if (!ctx->reconfigNeeded.load() && ((profileChanged && reopenElapsedMs >= 1400ULL) || bitrateReopen))
+            const bool probeH264 = activeGameProfile && h264RecoveryLimit.width && allowProfileIncrease &&
+                !profileChanged && !bitrateReopen && nowMs >= h264Probe.nextMs && reopenElapsedMs >= 5000 &&
+                ctx->Encoder().GetCodecId() == proto::VideoCodecId::H264 &&
+                (h264Probe.target.width > ctx->Encoder().GetOutWidth() ||
+                 h264Probe.target.height > ctx->Encoder().GetOutHeight() || h264Probe.target.fps > activeFps) &&
+                nowMs - lastEncodedPacketMs < 1000 && !consecutiveEncodeErrors && !pipeline.HasSendBacklog();
+            if (!ctx->reconfigNeeded.load() && (probeH264 || (profileChanged && reopenElapsedMs >= 1400ULL) || bitrateReopen))
             {
                 lastBitrateReopenMs = nowMs;
+                if (probeH264)
+                {
+                    const video::VideoMode current{ctx->Encoder().GetOutWidth(), ctx->Encoder().GetOutHeight(), activeFps};
+                    h264RecoveryLimit = game::NextRecoveryMode(current, h264Probe.target);
+                    h264Probe.lastAttemptMs = nowMs;
+                    h264Probe.nextMs = nowMs + 20000;
+                    OSM_LOG_INFO("Trying H.264 recovery step %dx%d @ %d fps", h264RecoveryLimit.width,
+                                 h264RecoveryLimit.height, h264RecoveryLimit.fps);
+                }
                 if (bitrateReopen)
                 {
                     OSM_LOG_INFO("Reopening %s for bitrate %d -> %d kbps",
@@ -4024,12 +4167,22 @@ namespace
                 }
                 if (!reconfigurePipeline(false, effectiveBitrateKbps, allowProfileIncrease))
                 {
+                    if (probeH264)
+                    {
+                        h264RecoveryLimit = previousH264Limit;
+                        h264Probe.Reduced(NowMillis());
+                    }
                     OSM_LOG_WARN("Adaptive encoder reopen failed; restoring configured pipeline");
                     if (!reconfigurePipeline(false))
                     {
                         endForPipelineFailure();
                         return;
                     }
+                }
+                else if (probeH264 && ctx->Encoder().GetOutWidth() == h264Probe.target.width &&
+                         ctx->Encoder().GetOutHeight() == h264Probe.target.height && activeFps == h264Probe.target.fps)
+                {
+                    h264RecoveryLimit = {};
                 }
             }
             ctx->encoderBitrateKbps.store(ctx->Encoder().GetActiveBitrateKbps(), std::memory_order_relaxed);
@@ -4071,7 +4224,8 @@ namespace
                     int nextEffectiveFps = std::min(reqFps, refreshLimit.value_or(reqFps));
                     if (activeWanProfile < video::kWanFullProfile)
                     {
-                        nextEffectiveFps = std::min(nextEffectiveFps, video::kWanVideoProfiles[activeWanProfile].fps);
+                        nextEffectiveFps = std::min(nextEffectiveFps,
+                            game::ProfileLimits(activeWanProfile, activeGameProfile).fps);
                     }
                     if (nextEffectiveFps != lastRequestedEncoderFps)
                     {
@@ -4131,7 +4285,7 @@ namespace
                 NotifyHostStatusDirty(ctx);
             }
 
-            if (pipeline.WaitingToSend())
+            if (!activeGameProfile && pipeline.WaitingToSend())
             {
                 const auto waitStart = NowMicros();
                 if (!finishEncoding()) return;
@@ -4141,7 +4295,7 @@ namespace
             const bool wantPqCapture = ctx->Encoder().IsPqHdrActive();
             const bool fixedFrameRate = ctx->fixedFrameRate.load(std::memory_order_relaxed);
             const bool exclusiveCapture = ctx->superScreenCheckMs && ctx->capture.HasDesktopDuplication();
-            const bool highRefresh = (mirrorVisible || exclusiveCapture) &&
+            const bool highRefresh = (mirrorVisible || exclusiveCapture || activeGameProfile) &&
                 activeFps >= HostDisplayMirror::HighRefreshFps && !fixedFrameRate &&
                 activeFps == ctx->capture.GetRefreshRate() && pipeline.Parallel() && ctx->Encoder().IsHardwareEncoder();
             if (highRefresh != capturePriorityRaised)
@@ -4154,8 +4308,10 @@ namespace
             // time out just before DWM's VSync Present (e.g. 60Hz = 16.67ms needs >= 19ms).
             const int initialCaptureWaitMs = std::clamp<int>(
                 static_cast<int>((frameIntervalUs + 999ULL) / 1000ULL) + 2, 5, 36);
-            const int cachedFrameWaitMs = video::CachedFrameWaitMs(initialCaptureWaitMs, fixedFrameRate,
-                                                                  NowMillis(), ctx->injector.LastDesktopInputMs());
+            int cachedFrameWaitMs = video::CachedFrameWaitMs(initialCaptureWaitMs, fixedFrameRate,
+                                                             NowMillis(), ctx->injector.LastDesktopInputMs());
+            if (activeGameProfile && (deferredCaptureUs || highRefresh))
+                cachedFrameWaitMs = std::clamp(static_cast<int>(frameIntervalUs / 2000), 1, 4);
             const bool interactive = !fixedFrameRate && cachedFrameWaitMs >= 0;
 
             const int previousDisplay = ctx->capture.GetDisplayIndex();
@@ -4231,6 +4387,33 @@ namespace
             }
 
             const auto capturedGeneration = pipelineGeneration;
+            // PrepareFrame has already copied the previous frame into an owned
+            // codec surface. Keep acquiring into HostCapture's latest-frame
+            // cache while it encodes. Never discard an encoded reference frame.
+            if (activeGameProfile && captured && !ctx->capture.IsDesktopPair() &&
+                previousDisplay == ctx->capture.GetDisplayIndex() &&
+                !privacyActive && !ctx->capture.OnSecureDesktop())
+            {
+                if (pipeline.EncoderBusy(NowMicros()) || pipeline.HasSendBacklog())
+                {
+                    if (capFrame.updated)
+                    {
+                        if (deferredCaptureUs) ++coalescedFrames;
+                        deferredCaptureUs = capFrame.captureTimeUs;
+                        deferredRevision = capFrame.pixelRevision;
+                    }
+                    nextFrameDeadlineUs = gameClock.Advance(nextFrameDeadlineUs, NowMicros(), activeFps);
+                    hiResTimer.WaitUntilUs(nextFrameDeadlineUs);
+                    continue;
+                }
+                if (deferredCaptureUs && !capFrame.updated && capFrame.pixelRevision == deferredRevision)
+                {
+                    capFrame.updated = true;
+                    capFrame.captureTimeUs = deferredCaptureUs;
+                }
+                else if (deferredCaptureUs && capFrame.updated) ++coalescedFrames;
+            }
+            if (captured || privacyActive || ctx->capture.OnSecureDesktop()) deferredCaptureUs = 0;
             if (!finishEncoding()) return;
             handoffTiming.Record(priorHandoffUs + NowMicros() - captureEndUs);
             if (pipelineGeneration != capturedGeneration || ctx->stopFlag.load()) continue;
@@ -4391,6 +4574,7 @@ namespace
                     job.route = route;
                     job.migration = migration;
                     job.bitrateKbps = effectiveBitrateKbps;
+                    job.fps = activeFps;
                     job.lossPermille = currentLossPermille;
                     job.frameDisplay = frameDisplay;
                     job.width = static_cast<uint16_t>(ctx->Encoder().GetOutWidth());
@@ -4421,6 +4605,12 @@ namespace
                 const uint32_t encoded = ctx->totalEncodedFrames.load();
                 const auto transportDiag = ctx->transport->GetDiagStats();
                 const auto tx = pipeline.sender.TakeStats();
+                if (activeGameProfile)
+                {
+                    OSM_LOG_INFO("Game profile=%d coalesced=%u scenePressure=%u sendQueueP99=%.2fms",
+                                 activeGameProfile, coalescedFrames, sceneLoad.pressure, tx.queued.PercentileMs(99));
+                    coalescedFrames = 0;
+                }
                 OSM_LOG_INFO(
                     "Host video timing (%s, route=%d, eff=%dkbps, cong=%d): target=%d fps, fresh=%.1f fps, encoded=%.1f fps, "
                     "idr=%u, nackRetx=%u, sendErrors=%u, fec=%d/%u (on/parity), loss=%.1f%%, maxFrame=%zuB, maxKey=%zuB, "
@@ -4501,8 +4691,10 @@ namespace
             }
 
 
-            nextFrameDeadlineUs += frameIntervalUs;
             const uint64_t afterFrameUs = NowMicros();
+            if (activeGameProfile)
+                nextFrameDeadlineUs = gameClock.Advance(nextFrameDeadlineUs, afterFrameUs, activeFps);
+            else nextFrameDeadlineUs += frameIntervalUs;
             if (captured && capFrame.updated && afterFrameUs > nextFrameDeadlineUs) ++missedDeadlines;
             if (nextFrameDeadlineUs + frameIntervalUs < afterFrameUs ||
                 nextFrameDeadlineUs > loopStartUs + frameIntervalUs * 2ULL)
@@ -4891,8 +5083,13 @@ namespace
                     }
                     pong.hdr.flags = recovery::progressFlag;
                     pong.hdr.reserved = recovery::Progress(ctx->frameIdCounter.load(), ctx->audioSeqCounter.load());
+                    const bool metricsRequested = pong.hostTimeUs == game::kMetricsRequest;
                     pong.hostTimeUs = NowMicros();
-                    ctx->transport->SendEncrypted(proto::AppPacketType::Pong, &pong, sizeof(pong));
+                    game::MetricsPong extended{pong};
+                    if (metricsRequested && game::Mode() && ctx->gameMetrics.Read(nowMs, extended.metrics))
+                        ctx->transport->SendEncrypted(proto::AppPacketType::Pong, &extended, sizeof(extended));
+                    else
+                        ctx->transport->SendEncrypted(proto::AppPacketType::Pong, &pong, sizeof(pong));
                 }
                 else if (type == proto::AppPacketType::AudioPing &&
                          plain.size() >= sizeof(proto::AudioPingPongPayload))
@@ -5397,6 +5594,84 @@ namespace
         std::vector<FecBlock> fecBlocks;
     };
 
+    class ClientKeyframeRepair
+    {
+    public:
+        void Observe(uint32_t frameId, const PendingFrameChunks& frame, uint64_t nowMs,
+                     uint64_t rttMs, bool lan)
+        {
+            if (!frame.isKeyFrame || frame.totalChunks < 2 || frame.receivedCount >= frame.totalChunks ||
+                frameId < m_FrameId) return;
+            if (frameId > m_FrameId)
+            {
+                m_FrameId = frameId;
+                m_Received = frame.receivedCount;
+                m_SoftUntilMs = 0;
+                m_HardUntilMs = frame.createdMs + std::clamp<uint64_t>(rttMs * 4 + 150, 150, kMaxHoldMs);
+                const auto nackDelayMs = frameId == 1 ? video::NackTiming(lan, frameId, rttMs).stalledMs
+                    : std::clamp<uint64_t>(rttMs / 2 + 20, 25, 180);
+                // Give the receive loop time to detect the gap and submit its first NACK.
+                Publish(frame.createdMs + nackDelayMs + 20, nowMs);
+            }
+            else if (frame.receivedCount > m_Received)
+            {
+                m_Received = frame.receivedCount;
+                if (frame.nackAttempts) Extend(frameId, nowMs, rttMs);
+            }
+        }
+
+        void Extend(uint32_t frameId, uint64_t nowMs, uint64_t rttMs)
+        {
+            if (frameId != m_FrameId) return;
+            Publish(nowMs + std::clamp<uint64_t>(rttMs * 2 + 30, 65, 450), nowMs);
+        }
+
+        void Release(uint32_t frameId)
+        {
+            if (frameId < m_FrameId) return;
+            m_FrameId = frameId;
+            m_HardUntilMs = 0;
+            FailSend(frameId);
+        }
+
+        void FailSend(uint32_t frameId)
+        {
+            if (frameId != m_FrameId) return;
+            m_SoftUntilMs = 0;
+            m_Deadline.store(0, std::memory_order_relaxed);
+        }
+
+        void Abandon() { Release(m_FrameId); }
+
+        bool HoldsNextFrame(uint32_t lastFedFrameId, uint64_t nowMs) const
+        {
+            const uint64_t state = m_Deadline.load(std::memory_order_relaxed);
+            const uint32_t frameId = static_cast<uint32_t>(state >> 32);
+            const uint32_t remaining = static_cast<uint32_t>(state) - static_cast<uint32_t>(nowMs);
+            return frameId && (!lastFedFrameId || frameId == lastFedFrameId + 1U) &&
+                   remaining && remaining <= kMaxHoldMs;
+        }
+
+    private:
+        static constexpr uint64_t kMaxHoldMs = 650;
+
+        void Publish(uint64_t deadlineMs, uint64_t nowMs)
+        {
+            m_SoftUntilMs = std::max(m_SoftUntilMs, std::min(deadlineMs, m_HardUntilMs));
+            // Publish the frame ID and deadline in one atomic snapshot for the decoder thread.
+            if (m_SoftUntilMs > nowMs)
+                m_Deadline.store((static_cast<uint64_t>(m_FrameId) << 32) | static_cast<uint32_t>(m_SoftUntilMs),
+                                 std::memory_order_relaxed);
+            else m_Deadline.store(0, std::memory_order_relaxed);
+        }
+
+        uint32_t m_FrameId = 0;
+        uint16_t m_Received = 0;
+        uint64_t m_SoftUntilMs = 0;
+        uint64_t m_HardUntilMs = 0;
+        std::atomic<uint64_t> m_Deadline{0};
+    };
+
     using SessionVideoDecodeGate = osmium::VideoDecodeGate<AssembledVideoFrame>;
 
     struct ReassemblyDiag
@@ -5844,6 +6119,7 @@ namespace
 
     struct EmbeddedClientContext
     {
+        game::MetricsSnapshot gameMetrics;
         explicit EmbeddedClientContext(bool viewer) : viewOnly(viewer) {}
         const bool viewOnly;
         OsmiumTransport* transport = nullptr;
@@ -5930,6 +6206,7 @@ namespace
         std::atomic<uint32_t> idrReqSent{0};
         std::atomic<uint32_t> keyNackSent{0};
         std::atomic<uint64_t> activeKeyNackUntilMs{0};
+        ClientKeyframeRepair keyframeRepair;
         std::atomic<uint32_t> decodeOkCount{0};
         std::atomic<uint32_t> decodeFailCount{0};
         std::atomic<uint64_t> lastRecvAnyPktMs{0};
@@ -6128,7 +6405,8 @@ namespace
         uint64_t nowMs,
         uint64_t rttMs,
         std::atomic<uint32_t>* nackSentCounter = nullptr,
-        std::atomic<uint64_t>* activeKeyNackUntilMs = nullptr)
+        std::atomic<uint64_t>* activeKeyNackUntilMs = nullptr,
+        ClientKeyframeRepair* keyframeRepair = nullptr)
     {
         if (!transport ||
             transport->GetTransportRoute() == static_cast<int32_t>(TransportRoute::CloudRelay))
@@ -6136,18 +6414,25 @@ namespace
             return false;
         }
         const bool lan = transport->GetTransportRoute() == static_cast<int32_t>(TransportRoute::LanIPv4);
+        const bool gaming = game::Mode() != game::Original;
         bool sentAny = false;
 
         for (auto it = pending.rbegin(); it != pending.rend(); ++it)
         {
             auto& pf = it->second;
             if (!pf.isKeyFrame || pf.totalChunks < 2 || pf.receivedCount >= pf.totalChunks) continue;
-
+            if (gaming && keyframeRepair) keyframeRepair->Observe(it->first, pf, nowMs, rttMs, lan);
 
             if (pf.nackAttempts >= 5) break;
             const uint64_t idleMs = (nowMs >= pf.lastChunkMs) ? (nowMs - pf.lastChunkMs) : 0ULL;
             const bool newerFrameArrived = (maxSeenFrameId > it->first);
-            const auto [reorderTriggerMs, stallTriggerMs, nackRetryMs] = video::NackTiming(lan, it->first, rttMs);
+            auto [reorderTriggerMs, stallTriggerMs, nackRetryMs] = video::NackTiming(lan, it->first, rttMs);
+            if (gaming && it->first > 1)
+            {
+                reorderTriggerMs = std::clamp<uint64_t>(rttMs / 4 + 4, 6, 45);
+                stallTriggerMs = std::clamp<uint64_t>(rttMs / 2 + 20, 25, 180);
+                nackRetryMs = std::clamp<uint64_t>(rttMs + 20, 35, 350);
+            }
             const bool ready = (newerFrameArrived && idleMs >= reorderTriggerMs) || (idleMs >= stallTriggerMs);
             if (!ready) break;
             if (pf.lastNackMs != 0 && nowMs >= pf.lastNackMs && (nowMs - pf.lastNackMs) < nackRetryMs) break;
@@ -6168,17 +6453,24 @@ namespace
                 nack.missingCount = count;
                 const size_t pktSize =
                     proto::kVideoKeyChunkNackHeaderSize + static_cast<size_t>(count) * sizeof(uint16_t);
-                transport->SendEncrypted(proto::AppPacketType::VideoKeyChunkNack, &nack, pktSize);
+                // No feedback was put on the wire on failure. Leave both the
+                // attempt budget and the alternative IDR path available.
+                if (!transport->SendEncrypted(proto::AppPacketType::VideoKeyChunkNack, &nack, pktSize))
+                {
+                    if (gaming && keyframeRepair && !pf.nackAttempts) keyframeRepair->FailSend(it->first);
+                    return false;
+                }
                 pf.lastNackMs = nowMs;
                 pf.nackAttempts++;
                 if (nackSentCounter) nackSentCounter->fetch_add(1, std::memory_order_relaxed);
 
 
-                if (activeKeyNackUntilMs && pf.nackAttempts == 1)
+                if (pf.nackAttempts == 1)
                 {
-                    activeKeyNackUntilMs->store(
-                        nowMs + std::clamp<uint64_t>(rttMs + 220ULL, 260ULL, 650ULL),
-                        std::memory_order_relaxed);
+                    if (gaming && keyframeRepair) keyframeRepair->Extend(it->first, NowMillis(), rttMs);
+                    else if (activeKeyNackUntilMs)
+                        activeKeyNackUntilMs->store(nowMs + std::clamp<uint64_t>(rttMs + 220, 260, 650),
+                                                   std::memory_order_relaxed);
                 }
                 sentAny = true;
             }
@@ -6292,6 +6584,7 @@ namespace
             if (route != lastTransportRoute)
             {
                 lastTransportRoute = route;
+                ctx->keyframeRepair.Abandon();
                 if (route == static_cast<int32_t>(TransportRoute::CloudRelay))
                     SendReliableIdrRequest(ctx->transport);
             }
@@ -6299,7 +6592,8 @@ namespace
             if (videoPing.Due(preNowMs))
             {
                 if (ctx->micDeadlineMs.load()) UpdateClientMic(ctx);
-                videoPing.Send(*ctx->transport, preNowMs, NowMicros(), ctx->receivedFrames.load(std::memory_order_relaxed));
+                videoPing.Send(*ctx->transport, preNowMs, NowMicros(), ctx->receivedFrames.load(std::memory_order_relaxed),
+                               game::Mode() ? game::kMetricsRequest : 0);
                 SendCursorImageState(ctx, cursorImages.GetReceivedRevision());
             }
 
@@ -6330,7 +6624,7 @@ namespace
 
             FlushPendingUdpActions(ctx);
             MaybeSendInputStateSync(ctx, nowMs);
-            if (!pending.empty() && (nowMs - lastKeyNackCheckMs) >= 15ULL)
+            if (!pending.empty() && (nowMs - lastKeyNackCheckMs) >= (game::Mode() ? 5ULL : 15ULL))
             {
                 lastKeyNackCheckMs = nowMs;
                 SendKeyframeNacksIfNeeded(
@@ -6340,7 +6634,8 @@ namespace
                     nowMs,
                     ctx->transport->GetLastRttMs(),
                     &ctx->keyNackSent,
-                    &ctx->activeKeyNackUntilMs);
+                    &ctx->activeKeyNackUntilMs,
+                    &ctx->keyframeRepair);
             }
             if (!pending.empty() && (nowMs - lastStalePurgeMs) >= 40)
             {
@@ -6360,6 +6655,7 @@ namespace
                     {
                         if (it->second.isKeyFrame)
                         {
+                            ctx->keyframeRepair.Release(it->first);
                             const uint32_t spK = ctx->reasmStalePurgedKey.fetch_add(1, std::memory_order_relaxed) + 1;
                             if (spK <= 5 || (nowMs - lastStaleKeyLogMs) >= 2000ULL)
                             {
@@ -6421,6 +6717,7 @@ namespace
                 {
                     AssembledVideoFrame frame;
                     bool assembled = false;
+                    uint32_t keyChunkFrameId = 0;
                     ctx->lastRecvVideoChunkMs.store(nowMs, std::memory_order_relaxed);
                     if (isVideoData)
                     {
@@ -6431,6 +6728,7 @@ namespace
                         ctx->lastVideoChunkTotal.store(hdr->totalChunks, std::memory_order_relaxed);
                         if (hdr->isKeyFrame != 0)
                         {
+                            keyChunkFrameId = hdr->frameId;
                             ctx->videoKeyChunksRecv.fetch_add(1, std::memory_order_relaxed);
                             ctx->lastKeyChunkFrameId.store(hdr->frameId, std::memory_order_relaxed);
                             ctx->lastKeyChunkTotal.store(hdr->totalChunks, std::memory_order_relaxed);
@@ -6449,6 +6747,7 @@ namespace
                     else
                     {
                         const auto* fh = reinterpret_cast<const proto::VideoFecHeader*>(plain.data());
+                        if (fh->isKeyFrame) keyChunkFrameId = fh->frameId;
                         if (fh->frameId > maxSeenFrameId) maxSeenFrameId = fh->frameId;
                         assembled = TryAssembleVideoFecChunk(
                             pending,
@@ -6461,6 +6760,14 @@ namespace
                             &ctx->reasmDiag,
                             &completedFrames);
                     }
+                    if (!assembled && keyChunkFrameId && game::Mode() &&
+                        route != static_cast<int32_t>(TransportRoute::CloudRelay))
+                    {
+                        const auto key = pending.find(keyChunkFrameId);
+                        if (key != pending.end())
+                            ctx->keyframeRepair.Observe(key->first, key->second, NowMillis(),
+                                ctx->transport->GetLastRttMs(), route == static_cast<int32_t>(TransportRoute::LanIPv4));
+                    }
                     if (assembled)
                     {
                         frame.assembledUs = NowMicros();
@@ -6468,6 +6775,7 @@ namespace
                         uint32_t queueDropped;
                         {
                             std::lock_guard<std::mutex> ql(ctx->queueMutex);
+                            if (frame.isKeyFrame) ctx->keyframeRepair.Release(frame.frameId);
                             queueDropped = ctx->decodeGate.Enqueue(ctx->frameQueue, std::move(frame));
                         }
                         if (queueDropped)
@@ -6551,6 +6859,13 @@ namespace
                     const uint64_t nowUs = NowMicros();
                     if (ctx->transport->RecordPongRtt(pong->timestampUs, nowUs, pong->hdr.flags, pong->hdr.reserved))
                     {
+                        if (plain.size() == sizeof(game::MetricsPong) && game::Mode())
+                        {
+                            game::MetricsPong extended{};
+                            memcpy(&extended, plain.data(), sizeof(extended));
+                            if (extended.version == game::MetricsPong{}.version)
+                                ctx->gameMetrics.Publish(extended.metrics, nowUs / 1000);
+                        }
                         ctx->health.Pong(NowMillis(), pong->hdr.flags, pong->hdr.reserved);
                         const uint64_t rttUs = nowUs - pong->timestampUs;
                         if (pong->hostTimeUs > 0)
@@ -7029,6 +7344,8 @@ namespace
         uint64_t lastWaitKeyLogMs = 0;
         uint32_t diagPrevRendered = 0;
         video::StageTiming clientProcessing, clientPresent, clientIntervals, clientLatency;
+        video::StageTiming clientQueue;
+        game::FrameIntervals gameIntervals;
         uint64_t peakDecodeWaitUs = 0;
         uint64_t lastVideoPresentUs = 0;
         uint32_t deferredPresents = 0;
@@ -7049,7 +7366,11 @@ namespace
         auto recordPresentation = [&](uint32_t count, uint32_t frameId)
         {
             const uint64_t presentUs = NowMicros();
-            if (lastVideoPresentUs) clientIntervals.Record(presentUs - lastVideoPresentUs);
+            if (lastVideoPresentUs)
+            {
+                clientIntervals.Record(presentUs - lastVideoPresentUs);
+                if (game::Mode()) gameIntervals.Record(presentUs - lastVideoPresentUs);
+            }
             lastVideoPresentUs = presentUs;
             const auto& stamp = stamps[frameId % stamps.size()];
             if (stamp.id == frameId && stamp.assembledUs != 0)
@@ -7071,7 +7392,8 @@ namespace
         };
 
         auto requestIdrBackoff = [&](uint64_t curMs, uint64_t curRttMs,
-                                     const AssembledVideoFrame* rejectedFrame = nullptr)
+                                     const AssembledVideoFrame* rejectedFrame = nullptr,
+                                     std::optional<uint32_t> lastFedBeforeGap = std::nullopt)
         {
             if (rejectedFrame &&
                 ReportVideoDecodeFailure(ctx->transport, *rejectedFrame, curMs, lastDecodeFailureReportMs))
@@ -7081,10 +7403,19 @@ namespace
                 ctx->idrReqSent.fetch_add(1, std::memory_order_relaxed);
                 return;
             }
-            if (curMs < ctx->activeKeyNackUntilMs.load(std::memory_order_relaxed))
+            if (game::Mode() != game::Original)
             {
-                return;
+                if (lastFedBeforeGap)
+                {
+                    std::lock_guard lock(ctx->queueMutex);
+                    // A keyframe may have finished after SelectNext released the queue lock.
+                    if (ctx->keyframeRepair.HoldsNextFrame(*lastFedBeforeGap, NowMillis()) ||
+                        std::any_of(ctx->frameQueue.begin(), ctx->frameQueue.end(),
+                                    [](const AssembledVideoFrame& frame) { return frame.isKeyFrame; }))
+                        return;
+                }
             }
+            else if (curMs < ctx->activeKeyNackUntilMs.load(std::memory_order_relaxed)) return;
             uint64_t gapMs = 0;
             if (!hasRenderedFirstFrame)
             {
@@ -7125,8 +7456,11 @@ namespace
 
             uint64_t nowMs = NowMillis();
             const uint64_t rttMs = ctx->transport->GetLastRttMs();
-            const uint64_t reorderGraceMs = VideoReorderWaitMs(
-                ctx->transport->GetTransportRoute() == static_cast<int32_t>(TransportRoute::CloudRelay), rttMs);
+            const bool gaming = game::Mode() != game::Original;
+            const bool orderedRoute = ctx->transport->GetTransportRoute() == static_cast<int32_t>(TransportRoute::CloudRelay);
+            const uint64_t reorderGraceMs = gaming && !orderedRoute
+                ? std::clamp<uint64_t>(rttMs / 2 + 8, 10, 110)
+                : VideoReorderWaitMs(orderedRoute, rttMs);
             const uint64_t lastRx = ctx->lastRecvAnyPktMs.load(std::memory_order_relaxed);
             if (hasRenderedFirstFrame && lastRx != 0 && nowMs > lastRx && nowMs - lastRx >= 2000ULL)
             {
@@ -7150,7 +7484,8 @@ namespace
                 }
                 uint32_t gateDropped = 0;
                 hasFrame = ctx->decodeGate.SelectNext(
-                    ctx->frameQueue, NowMillis(), gateDropped, nextFrame, reorderGraceMs);
+                    ctx->frameQueue, NowMillis(), gateDropped, nextFrame, reorderGraceMs,
+                    gaming ? 2 : kVideoMaxOrderedBacklog);
                 queuedAfterPop = ctx->frameQueue.size();
                 gateWaiting = ctx->decodeGate.waitingForKeyframe;
                 gateLastFed = ctx->decodeGate.LastFedFrameId();
@@ -7187,20 +7522,21 @@ namespace
 
             peakQueue = std::max(peakQueue, queuedAfterPop);
             peakQueueMs = std::max(peakQueueMs, queueSpanMs);
-            const bool severeBacklog =
-                !gateWaiting &&
-                ((queueSpanMs >= 250ULL && queuedAfterPop >= 12) ||
-                    queuedAfterPop >= (osmium::kVideoMaxQueuedFrames * 3) / 4);
-
-
+            const uint64_t queueAgeMs = hasFrame && nextFrame.assembledUs && nowMs > nextFrame.assembledUs / 1000
+                ? nowMs - nextFrame.assembledUs / 1000 : 0;
+            const auto gameThresholdMs = std::clamp<uint64_t>(40 + rttMs / 2, 40, 80);
+            const bool severeBacklog = !gateWaiting &&
+                ((gaming && queuedAfterPop >= 2 && std::max(queueSpanMs, queueAgeMs) >= gameThresholdMs) ||
+                 (queueSpanMs >= 250ULL && queuedAfterPop >= 12) ||
+                 queuedAfterPop >= (osmium::kVideoMaxQueuedFrames * 3) / 4);
             if (!severeBacklog) backlogSinceMs = 0;
             else if (backlogSinceMs == 0) backlogSinceMs = nowMs;
             const uint64_t backlogCooldownMs = std::max<uint64_t>(1500ULL, rttMs * 4ULL);
-            if (severeBacklog && (nowMs - backlogSinceMs) >= 400ULL &&
+            if (severeBacklog && (nowMs - backlogSinceMs) >= (gaming ? 20ULL : 400ULL) &&
                 (lastBacklogIdrMs == 0 || (nowMs - lastBacklogIdrMs) >= backlogCooldownMs))
             {
-                lastBacklogIdrMs = nowMs;
                 requestIdrBackoff(nowMs, rttMs);
+                if (lastIdrReqMs == nowMs) lastBacklogIdrMs = nowMs;
             }
 
             const bool reassemblyStalled = !hasFrame && video::IsVideoReassemblyStalled(
@@ -7223,7 +7559,7 @@ namespace
                 if (!hasRenderedFirstFrame || gateWaiting || (needsVideoAfterLinkGap && linkIsBack) ||
                     reassemblyStalled)
                 {
-                    requestIdrBackoff(nowMs, rttMs);
+                    requestIdrBackoff(nowMs, rttMs, nullptr, gateLastFed);
                 }
 
 
@@ -7253,7 +7589,10 @@ namespace
                         {nextFrame.captureTimeUs, nextFrame.assembledUs, nextFrame.frameId, nextFrame.colorFlags};
                     const auto processStartUs = NowMicros();
                     if (nextFrame.assembledUs && processStartUs >= nextFrame.assembledUs)
+                    {
                         peakDecodeWaitUs = std::max(peakDecodeWaitUs, processStartUs - nextFrame.assembledUs);
+                        if (game::Mode()) clientQueue.Record(processStartUs - nextFrame.assembledUs);
+                    }
                     bool ok = ctx->decoder.DecodeAndRenderFrame(
                         nextFrame.codecId,
                         nextFrame.isKeyFrame,
@@ -7273,6 +7612,7 @@ namespace
                     clientProcessing.Record(processEndUs - processStartUs - output.presentUs);
                     if (output.presented || output.deferred) clientPresent.Record(output.presentUs);
                     deferredPresents += output.deferred;
+                    stats.skippedRenders += output.renderSkipped;
                     hasAcceptedFrame = hasAcceptedFrame || ok;
                     decodedTotal += output.decoded;
                     if (output.decoded != 0)
@@ -7339,6 +7679,31 @@ namespace
                 stats.linkSilentMs = (lastRxMs != 0 && nowMs > lastRxMs)
                                          ? static_cast<int32_t>(std::min<uint64_t>(nowMs - lastRxMs, 0x7FFFFFFFULL))
                                          : 0;
+                stats.gameTelemetryFlags = 0;
+                if (game::Mode())
+                {
+                    stats.queueDepth = static_cast<uint32_t>(queuedAfterPop);
+                    stats.queueDelayMs = clientQueue.MeanMs();
+                    stats.presentMs = clientPresent.MeanMs();
+                    if (clientIntervals.samples)
+                    {
+                        stats.frameP95Ms = clientIntervals.PercentileMs(95);
+                        stats.frameP99Ms = clientIntervals.PercentileMs(99);
+                        const auto low = gameIntervals.OnePercentLow();
+                        if (low > 0 || !stats.onePercentLowFps) stats.onePercentLowFps = low;
+                        stats.gameTelemetryFlags |= 1;
+                    }
+                    game::HostMetrics host;
+                    if (ctx->gameMetrics.Read(nowMs, host))
+                    {
+                        stats.hostCaptureMs = host.captureUs / 1000.0;
+                        stats.hostEncodeMs = host.encodeUs / 1000.0;
+                        stats.hostSendQueueMs = host.queueUs / 1000.0;
+                        stats.hostSendMs = host.sendUs / 1000.0;
+                        stats.hostQp = host.qpTenths / 10.0;
+                        stats.gameTelemetryFlags |= 2;
+                    }
+                }
                 stats.localPort = static_cast<int32_t>(ctx->transport->GetLocalPort());
                 stats.transportRoute = ctx->transport->GetTransportRoute();
                 ctx->transport->UpdateVideoRecovery(nowMs);
@@ -7383,6 +7748,9 @@ namespace
                     clientProcessing = {};
                     clientPresent = {};
                     clientIntervals = {};
+                    if (gameIntervals.count < 100) stats.onePercentLowFps = 0;
+                    gameIntervals.count = 0;
+                    clientQueue = {};
                     clientLatency = {};
                     peakDecodeWaitUs = 0;
                     deferredPresents = 0;
@@ -8030,6 +8398,11 @@ OSMIUM_API int32_t Osmium_ResolveRelayProbeIpv4Route(
 OSMIUM_API void Osmium_SetNatPunchConservative(int32_t enabled)
 {
     osmium::natpunch::SetConservativePunchMode(enabled != 0);
+}
+
+OSMIUM_API void Osmium_SetGameTuning(int32_t profile, int32_t smooth, int32_t centerRoi)
+{
+    osmium::game::Configure(profile, smooth != 0, centerRoi != 0);
 }
 
 OSMIUM_API void Osmium_SetAdvancedTuning(const OsmiumAdvancedTuning* tuning)

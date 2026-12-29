@@ -233,7 +233,8 @@ namespace osmium::relaypath
         }
 
         template<typename Transport>
-        void Send(Transport& transport, uint64_t nowMs, uint64_t sentUs, uint32_t completedFrames)
+        void Send(Transport& transport, uint64_t nowMs, uint64_t sentUs, uint32_t completedFrames,
+                  uint64_t requestTag = 0)
         {
             lastPingMs = nowMs;
             const uint32_t lossX100 = (std::max)(0, transport.GetCongestionFeedbackLossX100());
@@ -252,6 +253,8 @@ namespace osmium::relaypath
                 if (freshRtt) ping.hdr.reserved = static_cast<uint16_t>((std::min)(rttMs, 65535U));
             }
             ping.timestampUs = sentUs;
+            // This field is replaced by the host on every Pong, including legacy hosts.
+            ping.hostTimeUs = requestTag;
             transport.SendEncrypted(proto::AppPacketType::Ping, &ping, sizeof(ping));
             transport.RecordVideoPing(sentUs, completedFrames);
         }

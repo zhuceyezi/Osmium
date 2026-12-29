@@ -1,6 +1,7 @@
 #include "ClientVideoDecoder.h"
 #include "HostDisplaySettings.h"
 #include "AdvancedTuning.h"
+#include "GameTuning.h"
 #include "GpuAdapterHelper.h"
 
 #include <d3dcompiler.h>
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <utility>
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -376,6 +378,8 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         if (m_Pkt) av_packet_free(&m_Pkt);
         if (m_SwFrame) av_frame_free(&m_SwFrame);
         if (m_Frame) av_frame_free(&m_Frame);
+        ClearRetainedFrame();
+        if (m_RetainedFrame) av_frame_free(&m_RetainedFrame);
         ClearHwViewCaches();
         if (m_CodecCtx) avcodec_free_context(&m_CodecCtx);
         if (m_HwDeviceCtx) av_buffer_unref(&m_HwDeviceCtx);
@@ -459,6 +463,7 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
             }
         }
         m_PanelUnk.Reset();
+        CloseFrameLatencyHandle();
         m_SwapChain.Reset();
         m_PresentDeferred = false;
         m_HasPresented = false;
@@ -606,6 +611,7 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
                 panelNative->SetSwapChain(nullptr);
             }
         }
+        CloseFrameLatencyHandle();
         m_SwapChain.Reset();
         m_PresentDeferred = false;
         m_HasPresented = false;
@@ -770,6 +776,44 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         return true;
     }
 
+    void ClientVideoDecoder::CloseFrameLatencyHandle()
+    {
+        m_GameFrameSlotGranted = false;
+        m_GameFrameSlotWaitSinceUs = 0;
+        m_GameRetryPresentUs = 0;
+        if (!m_FrameLatencyHandle) return;
+        CloseHandle(m_FrameLatencyHandle);
+        m_FrameLatencyHandle = nullptr;
+    }
+
+    HRESULT ClientVideoDecoder::CreateVideoSwapChain(DXGI_SWAP_CHAIN_DESC1 desc, HWND hwnd)
+    {
+        const auto create = [&]()
+        {
+            if (hwnd)
+                return m_Factory->CreateSwapChainForHwnd(m_Device.Get(), hwnd, &desc, nullptr,
+                                                         nullptr, &m_SwapChain);
+            return m_Factory->CreateSwapChainForComposition(m_Device.Get(), &desc, nullptr, &m_SwapChain);
+        };
+        if (game::Mode() != 0)
+        {
+            desc.Flags |= DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+            ComPtr<IDXGISwapChain2> swapChain2;
+            if (SUCCEEDED(create()) && m_SwapChain && SUCCEEDED(m_SwapChain.As(&swapChain2)) &&
+                SUCCEEDED(swapChain2->SetMaximumFrameLatency(1)))
+            {
+                m_FrameLatencyHandle = swapChain2->GetFrameLatencyWaitableObject();
+                if (m_FrameLatencyHandle) return S_OK;
+            }
+            swapChain2.Reset();
+            m_SwapChain.Reset();
+            // A flip-model HWND allows only one swap chain. Flush its deferred destruction.
+            m_Context->Flush();
+            desc.Flags &= ~DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+        }
+        return create();
+    }
+
     bool ClientVideoDecoder::InitD3D11Hwnd(HWND hwnd)
     {
         const auto candidates = BuildRenderDeviceCandidates();
@@ -798,8 +842,7 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
                     std::clamp(GetAdvancedTuning().swapChainBufferCount.load(std::memory_order_relaxed), 2, 3));
                 scDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
 
-                HRESULT hr = m_Factory->CreateSwapChainForHwnd(m_Device.Get(), hwnd, &scDesc, nullptr, nullptr,
-                                                               &m_SwapChain);
+                HRESULT hr = CreateVideoSwapChain(scDesc, hwnd);
                 if (FAILED(hr))
                 {
                     OSM_LOG_WARN("CreateSwapChainForHwnd failed on GPU '%s': 0x%08X; trying fallback",
@@ -875,7 +918,7 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
                 scDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
                 scDesc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
 
-                HRESULT hr = m_Factory->CreateSwapChainForComposition(m_Device.Get(), &scDesc, nullptr, &m_SwapChain);
+                HRESULT hr = CreateVideoSwapChain(scDesc, nullptr);
                 if (FAILED(hr) || !m_SwapChain)
                 {
                     OSM_LOG_WARN("CreateSwapChainForComposition failed on GPU '%s': 0x%08X; trying fallback",
@@ -1274,15 +1317,37 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
     int ClientVideoDecoder::RenderWaitMs(int idleMs) const
     {
         constexpr uint64_t fastRetryWindowUs = 100000;
-        if (!m_PresentDeferred || NowMicros() - m_DeferredSinceUs >= fastRetryWindowUs) return idleMs;
+        const bool retained = m_ConsecutiveRenderSkips != 0;
+        if (!retained && (!m_PresentDeferred || NowMicros() - m_DeferredSinceUs >= fastRetryWindowUs))
+            return idleMs;
         return std::min(idleMs, 2);
     }
 
     bool ClientVideoDecoder::PresentPending(int32_t& width, int32_t& height, uint32_t* frameId)
     {
         std::lock_guard<std::mutex> lock(m_RenderMutex);
-        const bool viewChanged = m_NeedsRepaint.exchange(false);
         if (!m_SwapChain) return false;
+        if (game::Mode() != 0 && (m_ConsecutiveRenderSkips != 0 || m_PresentDeferred ||
+            m_NeedsResize || m_NeedsRepaint.load()) && !GamePresentReadyLocked()) return false;
+        const bool viewChanged = m_NeedsRepaint.exchange(false);
+        if (m_ConsecutiveRenderSkips != 0)
+        {
+            // If the next queued packet produces no picture, display the most recent decoded one.
+            std::swap(m_Frame, m_RetainedFrame);
+            const uint32_t retainedId = DecodedFrameId();
+            const bool drawn = DrawDecodedFrameLocked(m_RetainedColorFlags, m_RetainedStats);
+            std::swap(m_Frame, m_RetainedFrame);
+            ClearRetainedFrame();
+            if (drawn)
+            {
+                m_DeferredFrameId = retainedId;
+                if (!PresentSwapChainLocked(PresentKind::Latest)) return false;
+                if (frameId) *frameId = retainedId;
+                width = m_VideoWidth;
+                height = m_VideoHeight;
+                return true;
+            }
+        }
         if (!m_NeedsResize && !viewChanged)
         {
             if (!m_PresentDeferred || !PresentSwapChainLocked(PresentKind::Latest)) return false;
@@ -1326,7 +1391,8 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         const float bgHdr[4] = {0.0f, 0.0f, 0.0f, 1.0f};
         m_PresentDeferred = false;
         m_Context->ClearRenderTargetView(m_BackbufferRtv.Get(), m_SwapChainIsHdr ? bgHdr : bgSdr);
-        m_SwapChain->Present(0, 0);
+        if (game::Mode() != 0) PresentSwapChainLocked(PresentKind::Repaint);
+        else m_SwapChain->Present(0, 0);
         return false;
     }
 
@@ -1515,6 +1581,9 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         }
 
         m_ReopenOnKeyframe = false;
+        ClearRetainedFrame();
+        if (m_SwFrame) av_frame_unref(m_SwFrame);
+        m_CrossGpuTransferSize = {};
         m_PresentDeferred = false;
         m_SnapshotPending = false;
         ClearHwViewCaches();
@@ -1657,6 +1726,107 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         return true;
     }
 
+    void ClientVideoDecoder::ClearRetainedFrame()
+    {
+        if (m_RetainedFrame) av_frame_unref(m_RetainedFrame);
+        m_ConsecutiveRenderSkips = 0;
+        m_RenderSkipSinceUs = 0;
+    }
+
+    bool ClientVideoDecoder::DrawDecodedFrameLocked(uint8_t colorFlags, const OsmiumClientStats& statsSnapshot)
+    {
+        const bool srcHdr = (colorFlags & proto::kVideoFlagHdr) != 0;
+        bool drawn = false;
+        m_LastSrcHdr = srcHdr;
+        const bool pair = (colorFlags & proto::kVideoFlagDesktopPair) != 0;
+        if (pair != m_RenderDesktopPair) m_HasLastFrame = false;
+        m_RenderDesktopPair = pair;
+
+        ResizeSwapChainIfNeeded(srcHdr);
+
+        if (m_Frame->format == AV_PIX_FMT_D3D11)
+        {
+            if (m_DecodeOnSeparateGpu)
+            {
+                const bool optimizeTransfer = game::Mode() != 0 && m_Frame->hw_frames_ctx;
+                const auto* frames = optimizeTransfer
+                    ? reinterpret_cast<const AVHWFramesContext*>(m_Frame->hw_frames_ctx->data) : nullptr;
+                const std::array<int, 2> transferSize = frames
+                    ? std::array<int, 2>{frames->width, frames->height} : std::array<int, 2>{};
+                const bool reuse = frames && m_CrossGpuTransferSize == transferSize &&
+                    m_SwFrame->format == frames->sw_format && av_frame_is_writable(m_SwFrame) > 0;
+                if (!reuse) av_frame_unref(m_SwFrame);
+                int xferErr = av_hwframe_transfer_data(m_SwFrame, m_Frame, 0);
+                if (reuse && xferErr < 0)
+                {
+                    av_frame_unref(m_SwFrame);
+                    xferErr = av_hwframe_transfer_data(m_SwFrame, m_Frame, 0);
+                }
+                m_CrossGpuTransferSize = xferErr >= 0 ? transferSize : std::array<int, 2>{};
+                if (xferErr >= 0)
+                {
+                    if (frames) m_SwFrame->color_range = m_Frame->color_range;
+                    drawn = DrawSoftwareFrame(m_SwFrame, srcHdr, statsSnapshot);
+                    if (!drawn)
+                    {
+                        const uint32_t swFails = m_DiagPresentSwFails.fetch_add(1, std::memory_order_relaxed) + 1;
+                        if (swFails <= 5 || (swFails % 60) == 0)
+                        {
+                            OSM_LOG_WARN("ClientVideoDecoder cross-GPU present failed (swFails=%u)", swFails);
+                        }
+                    }
+                }
+                else
+                {
+                    const uint32_t hwFails = m_DiagPresentHwFails.fetch_add(1, std::memory_order_relaxed) + 1;
+                    if (hwFails <= 5 || (hwFails % 60) == 0)
+                    {
+                        OSM_LOG_WARN("ClientVideoDecoder cross-GPU hwframe_transfer failed (%d, hwFails=%u)",
+                                     xferErr, hwFails);
+                    }
+                }
+            }
+            else if (!(drawn = DrawD3D11Frame(m_Frame, srcHdr, statsSnapshot)))
+            {
+                const uint32_t hwFails = m_DiagPresentHwFails.fetch_add(1, std::memory_order_relaxed) + 1;
+                av_frame_unref(m_SwFrame);
+                const int xferErr = av_hwframe_transfer_data(m_SwFrame, m_Frame, 0);
+                if (xferErr >= 0)
+                {
+                    drawn = DrawSoftwareFrame(m_SwFrame, srcHdr, statsSnapshot);
+                    if (!drawn)
+                    {
+                        const uint32_t swFails = m_DiagPresentSwFails.fetch_add(1, std::memory_order_relaxed) + 1;
+                        if (swFails <= 5 || (swFails % 60) == 0)
+                        {
+                            OSM_LOG_WARN("ClientVideoDecoder SW fallback present failed (hwFails=%u, swFails=%u)",
+                                         hwFails, swFails);
+                        }
+                    }
+                }
+                else if (hwFails <= 5 || (hwFails % 60) == 0)
+                {
+                    OSM_LOG_WARN("ClientVideoDecoder DrawD3D11Frame failed and hwframe_transfer failed (%d, hwFails=%u)",
+                                 xferErr, hwFails);
+                }
+            }
+        }
+        else
+        {
+            drawn = DrawSoftwareFrame(m_Frame, srcHdr, statsSnapshot);
+            if (!drawn)
+            {
+                const uint32_t swFails = m_DiagPresentSwFails.fetch_add(1, std::memory_order_relaxed) + 1;
+                if (swFails <= 5 || (swFails % 60) == 0)
+                {
+                    OSM_LOG_WARN("ClientVideoDecoder DrawSoftwareFrame failed (swFails=%u, fmt=%d)",
+                                 swFails, m_Frame->format);
+                }
+            }
+        }
+        return drawn;
+    }
+
     bool ClientVideoDecoder::DecodeAndRenderFrame(
         proto::VideoCodecId codecId,
         bool isKeyFrame,
@@ -1751,6 +1921,9 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         }
 
         bool drewAny = false;
+        bool attemptedDraw = false;
+        const int mode = game::Mode();
+        const bool smooth = mode != 0 && game::SmoothPresentation();
         while (err >= 0)
         {
             err = avcodec_receive_frame(m_CodecCtx, m_Frame);
@@ -1793,87 +1966,38 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
             }
 
             ++output.decoded;
-            bool drawn = false;
-            m_LastSrcHdr = srcHdr;
-            const bool pair = (colorFlags & proto::kVideoFlagDesktopPair) != 0;
-            if (pair != m_RenderDesktopPair) m_HasLastFrame = false;
-            m_RenderDesktopPair = pair;
-
             outDecodeMs = static_cast<double>(NowMicros() - t0) / 1000.0;
-            ResizeSwapChainIfNeeded(srcHdr);
+            const auto nowUs = mode != 0 ? NowMicros() : 0;
+            const unsigned skipLimit = smooth ? 1U : static_cast<unsigned>(4 - mode);
+            const uint64_t skipBudgetUs = smooth ? 8000 : 16000;
+            const bool catchingUp = newerFrameReady && m_HasPresented && !isKeyFrame && !m_NeedsResize &&
+                m_ConsecutiveRenderSkips < skipLimit &&
+                (!m_RenderSkipSinceUs || nowUs - m_RenderSkipSinceUs < skipBudgetUs);
+            if (mode != 0 && (catchingUp || !GamePresentReadyLocked()))
+            {
+                if (!m_RetainedFrame) m_RetainedFrame = av_frame_alloc();
+                if (m_RetainedFrame)
+                {
+                    av_frame_unref(m_RetainedFrame);
+                    av_frame_move_ref(m_RetainedFrame, m_Frame);
+                    m_RetainedColorFlags = colorFlags;
+                    m_RetainedStats = statsSnapshot;
+                    if (!m_RenderSkipSinceUs) m_RenderSkipSinceUs = nowUs;
+                    if (m_ConsecutiveRenderSkips < skipLimit) ++m_ConsecutiveRenderSkips;
+                    ++output.renderSkipped;
+                    continue;
+                }
+            }
 
-            if (m_Frame->format == AV_PIX_FMT_D3D11)
-            {
-                if (m_DecodeOnSeparateGpu)
-                {
-                    av_frame_unref(m_SwFrame);
-                    const int xferErr = av_hwframe_transfer_data(m_SwFrame, m_Frame, 0);
-                    if (xferErr >= 0)
-                    {
-                        drawn = DrawSoftwareFrame(m_SwFrame, srcHdr, statsSnapshot);
-                        if (!drawn)
-                        {
-                            const uint32_t swFails = m_DiagPresentSwFails.fetch_add(1, std::memory_order_relaxed) + 1;
-                            if (swFails <= 5 || (swFails % 60) == 0)
-                            {
-                                OSM_LOG_WARN("ClientVideoDecoder cross-GPU present failed (swFails=%u)", swFails);
-                            }
-                        }
-                    }
-                    else
-                    {
-                        const uint32_t hwFails = m_DiagPresentHwFails.fetch_add(1, std::memory_order_relaxed) + 1;
-                        if (hwFails <= 5 || (hwFails % 60) == 0)
-                        {
-                            OSM_LOG_WARN("ClientVideoDecoder cross-GPU hwframe_transfer failed (%d, hwFails=%u)",
-                                         xferErr, hwFails);
-                        }
-                    }
-                }
-                else if (!(drawn = DrawD3D11Frame(m_Frame, srcHdr, statsSnapshot)))
-                {
-                    const uint32_t hwFails = m_DiagPresentHwFails.fetch_add(1, std::memory_order_relaxed) + 1;
-                    av_frame_unref(m_SwFrame);
-                    const int xferErr = av_hwframe_transfer_data(m_SwFrame, m_Frame, 0);
-                    if (xferErr >= 0)
-                    {
-                        drawn = DrawSoftwareFrame(m_SwFrame, srcHdr, statsSnapshot);
-                        if (!drawn)
-                        {
-                            const uint32_t swFails = m_DiagPresentSwFails.fetch_add(1, std::memory_order_relaxed) + 1;
-                            if (swFails <= 5 || (swFails % 60) == 0)
-                            {
-                                OSM_LOG_WARN("ClientVideoDecoder SW fallback present failed (hwFails=%u, swFails=%u)",
-                                             hwFails, swFails);
-                            }
-                        }
-                    }
-                    else if (hwFails <= 5 || (hwFails % 60) == 0)
-                    {
-                        OSM_LOG_WARN("ClientVideoDecoder DrawD3D11Frame failed and hwframe_transfer failed (%d, hwFails=%u)",
-                                     xferErr, hwFails);
-                    }
-                }
-            }
-            else
-            {
-                drawn = DrawSoftwareFrame(m_Frame, srcHdr, statsSnapshot);
-                if (!drawn)
-                {
-                    const uint32_t swFails = m_DiagPresentSwFails.fetch_add(1, std::memory_order_relaxed) + 1;
-                    if (swFails <= 5 || (swFails % 60) == 0)
-                    {
-                        OSM_LOG_WARN("ClientVideoDecoder DrawSoftwareFrame failed (swFails=%u, fmt=%d)",
-                                     swFails, m_Frame->format);
-                    }
-                }
-            }
+            ClearRetainedFrame();
+            attemptedDraw = true;
+            const bool drawn = DrawDecodedFrameLocked(colorFlags, statsSnapshot);
             if (drawn)
             {
                 // A swap-chain failure cannot be repaired by re-decoding or changing draw paths.
                 drewAny = true;
                 const auto presentStart = NowMicros();
-                if (PresentSwapChainLocked(newerFrameReady ? PresentKind::CatchUp : PresentKind::Latest))
+                if (PresentSwapChainLocked(newerFrameReady && !smooth ? PresentKind::CatchUp : PresentKind::Latest))
                 {
                     ++output.presented;
                     output.frameId = DecodedFrameId();
@@ -1893,8 +2017,8 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
             m_ConsecutiveNoOutput = 0;
             m_NeedsKeyframe = false;
             m_DiagNeedsKeyframe.store(false, std::memory_order_relaxed);
-            outVideoFailure = srcHdr && !drewAny;
-            return drewAny;
+            outVideoFailure = srcHdr && attemptedDraw && !drewAny;
+            return drewAny || !attemptedDraw;
         }
         if (err == AVERROR(EAGAIN))
         {
@@ -1914,32 +2038,89 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         return false;
     }
 
+    bool ClientVideoDecoder::GamePresentReadyLocked()
+    {
+        const uint64_t nowUs = NowMicros();
+        if (nowUs < m_GameRetryPresentUs) return false;
+        if (!m_FrameLatencyHandle || m_GameFrameSlotGranted) return true;
+
+        const DWORD ready = WaitForSingleObject(m_FrameLatencyHandle, 0);
+        if (ready == WAIT_OBJECT_0)
+        {
+            // Carry this grant across drawing to Present because the wait can consume the signal.
+            m_GameFrameSlotGranted = true;
+            m_GameFrameSlotWaitSinceUs = 0;
+            return true;
+        }
+        if (ready == WAIT_TIMEOUT)
+        {
+            if (!m_GameFrameSlotWaitSinceUs) m_GameFrameSlotWaitSinceUs = nowUs;
+            if (nowUs - m_GameFrameSlotWaitSinceUs < 100000) return false;
+            // A temporarily occluded window may stop signaling. Probe once and
+            // retain the handle so normal scheduling can resume once visible.
+            m_GameFrameSlotWaitSinceUs = nowUs;
+            m_GameFrameSlotGranted = true;
+            return true;
+        }
+
+        CloseFrameLatencyHandle();
+        return true;
+    }
+
     bool ClientVideoDecoder::PresentSwapChainLocked(PresentKind kind)
     {
         constexpr uint64_t maxFallbackDeferUs = 16000;
+        const int gameMode = game::Mode();
         const int32_t syncMode = GetAdvancedTuning().presentSyncMode.load(std::memory_order_relaxed);
         const UINT syncInterval = kind == PresentKind::Latest && m_Vsync.load() ? 1U : 0U;
-        const UINT effectiveSyncInterval = (syncMode == 1) ? 0U : (syncMode == 2 ? 1U : syncInterval);
+        const UINT effectiveSyncInterval = gameMode != 0
+            ? (kind != PresentKind::Repaint && game::SmoothPresentation() ? 1U : 0U)
+            : (syncMode == 1 ? 0U : (syncMode == 2 ? 1U : syncInterval));
         const bool canDefer = kind != PresentKind::Repaint && m_HasPresented;
-        const bool nonblocking = canDefer && m_NonblockingPresent;
+        const bool nonblocking = (gameMode != 0 || canDefer) && m_NonblockingPresent;
         auto defer = [&]
         {
+            if (gameMode != 0 && kind == PresentKind::Repaint && !m_SnapshotPending && !m_PresentDeferred)
+            {
+                m_NeedsRepaint.store(true);
+                return false;
+            }
             if (!m_PresentDeferred) m_DeferredSinceUs = NowMicros();
             m_PresentDeferred = true;
             return false;
         };
-        if (canDefer && !nonblocking && kind == PresentKind::CatchUp &&
+        if (gameMode != 0 && !GamePresentReadyLocked()) return defer();
+        if (gameMode == 0 && canDefer && !nonblocking && kind == PresentKind::CatchUp &&
             (!m_PresentDeferred || NowMicros() - m_DeferredSinceUs < maxFallbackDeferUs)) return defer();
 
+        const uint64_t presentStartUs = gameMode != 0 ? NowMicros() : 0;
         HRESULT hr = m_SwapChain->Present(effectiveSyncInterval, nonblocking ? DXGI_PRESENT_DO_NOT_WAIT : 0);
-        if (nonblocking && hr == DXGI_ERROR_WAS_STILL_DRAWING) return defer();
+        if (nonblocking && hr == DXGI_ERROR_WAS_STILL_DRAWING)
+        {
+            m_GameFrameSlotGranted = false;
+            if (gameMode != 0 && !m_FrameLatencyHandle) m_GameRetryPresentUs = presentStartUs + 2000;
+            return defer();
+        }
         if (nonblocking && (hr == DXGI_ERROR_INVALID_CALL || hr == DXGI_ERROR_UNSUPPORTED || hr == E_INVALIDARG))
         {
             m_NonblockingPresent = false;
+            if (gameMode != 0)
+            {
+                m_GameRetryPresentUs = NowMicros() + 2000;
+                return defer();
+            }
             hr = m_SwapChain->Present(effectiveSyncInterval, 0);
         }
-        m_PresentDeferred = false;
+        m_GameFrameSlotGranted = false;
+        if (gameMode != 0 && !nonblocking && !m_FrameLatencyHandle)
+            m_GameRetryPresentUs = presentStartUs + (effectiveSyncInterval ? 16000 : 8000);
         m_DiagLastPresentHr.store(static_cast<uint32_t>(hr), std::memory_order_relaxed);
+        if (gameMode != 0 && hr == DXGI_STATUS_OCCLUDED)
+        {
+            m_GameRetryPresentUs = NowMicros() + 32000;
+            return defer();
+        }
+        m_PresentDeferred = false;
         if (FAILED(hr))
         {
             const uint32_t failures = m_DiagSwapPresentFails.fetch_add(1, std::memory_order_relaxed) + 1;

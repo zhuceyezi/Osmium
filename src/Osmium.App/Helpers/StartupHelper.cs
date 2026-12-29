@@ -7,7 +7,7 @@ namespace Osmium.App.Helpers;
 internal static class StartupHelper
 {
     private const string RunRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string ValueName = "Osmium";
+    private static string ValueName => SettingsService.IsPortable ? "OsmiumGamePortable" : "Osmium";
 
     public static bool IsAutoStartEnabled()
     {

@@ -9,6 +9,8 @@ namespace Osmium.Core.Services;
 
 public sealed partial class SettingsService
 {
+    public static bool IsPortable { get; } = File.Exists(Path.Combine(AppContext.BaseDirectory, "portable.dat"));
+
     public const string IdentityFileName = "osmium_identity.dat";
     private const string LegacyIdentityFileName = "identity.json";
     private static readonly byte[] IdentityEntropyBytes = Encoding.UTF8.GetBytes("Osmium.Device.Identity.v1");
@@ -64,8 +66,7 @@ public sealed partial class SettingsService
         else
         {
             string exeDir = AppContext.BaseDirectory;
-            bool portable = File.Exists(Path.Combine(exeDir, "portable.dat"));
-            _dataDir = portable
+            _dataDir = IsPortable
                 ? Path.Combine(exeDir, "OsmiumData")
                 : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Osmium");
         }

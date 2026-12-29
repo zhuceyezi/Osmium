@@ -38,6 +38,7 @@ public sealed partial class SettingsPage : Page
         SecAdvRenderTitle.Text = LocalizationService.GetString("Adv_SecRender");
         RowAdvSwapChainBuffers.Title = LocalizationService.GetString("Adv_SwapChainBuffers");
         RowAdvPresentSyncMode.Title = LocalizationService.GetString("Adv_PresentSyncMode");
+        RowAdvPresentSyncMode.Description = LocalizationService.GetString("Adv_GameLegacySyncDesc");
         RowAdvSwDecodeThreads.Title = LocalizationService.GetString("Adv_SwDecodeThreads");
         RowAdvHostGpuZeroCopy.Title = LocalizationService.GetString("Adv_HostGpuZeroCopy");
         RowAdvHostFecMode.Title = LocalizationService.GetString("Adv_HostFecMode");
@@ -127,7 +128,7 @@ public sealed partial class SettingsPage : Page
         AdvRelayMaxBitrateBox.IsEnabled = unlocked;
 
         AdvSwapChainBuffersCombo.IsEnabled = unlocked;
-        AdvPresentSyncModeCombo.IsEnabled = unlocked;
+        AdvPresentSyncModeCombo.IsEnabled = unlocked && s.GameProfile == 0;
         AdvSwDecodeThreadsBox.IsEnabled = unlocked;
         AdvHostGpuZeroCopySwitch.IsEnabled = unlocked;
         AdvHostFecModeCombo.IsEnabled = unlocked;
@@ -318,7 +319,7 @@ public sealed partial class SettingsPage : Page
             int.TryParse(bufItem.Tag?.ToString(), out int bufCount))
             s.AdvSwapChainBufferCount = Math.Clamp(bufCount, 2, 3);
 
-        if (AdvPresentSyncModeCombo.SelectedItem is ComboBoxItem syncItem &&
+        if (s.GameProfile == 0 && AdvPresentSyncModeCombo.SelectedItem is ComboBoxItem syncItem &&
             int.TryParse(syncItem.Tag?.ToString(), out int syncMode))
             s.AdvPresentSyncMode = Math.Clamp(syncMode, 0, 2);
 

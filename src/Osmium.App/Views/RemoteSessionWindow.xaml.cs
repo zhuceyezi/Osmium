@@ -534,7 +534,7 @@ public sealed partial class RemoteSessionWindow : Window
             HdrMenuItem.IsEnabled = false;
             HdrMenuItem.IsChecked = false;
             Yuv444MenuItem.IsChecked = _enableYuv444;
-            VsyncMenuItem.IsChecked = _enableVsync;
+            UpdateVsyncMenu();
 
             VirtualSpeakerMenuItem.IsChecked = _virtualSpeakerEnabled;
             UpdateMicMenuItem();

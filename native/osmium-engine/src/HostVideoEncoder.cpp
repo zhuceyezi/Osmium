@@ -1,4 +1,5 @@
 #include "HostVideoEncoder.h"
+#include "GameTuning.h"
 #include "GpuAdapterHelper.h"
 #include "WanVideoPolicy.h"
 
@@ -10,10 +11,12 @@
 #include <dxgi.h>
 #include <mutex>
 #include <unordered_map>
+#include <utility>
 
 extern "C" {
 #include <libavutil/hwcontext.h>
 #include <libavutil/hwcontext_d3d11va.h>
+#include <libavutil/intreadwrite.h>
 }
 
 namespace osmium
@@ -441,7 +444,9 @@ namespace osmium
         if (clamped == m_ActiveBitrateKbps) return;
         const int64_t bps = static_cast<int64_t>(clamped) * 1000LL;
         m_CodecCtx->bit_rate = bps;
-        m_CodecCtx->rc_max_rate = m_IsWanRoute ? ((bps * 23LL) / 20LL) : ((bps * 6LL) / 5LL);
+        m_CodecCtx->rc_min_rate = m_UseCbr ? bps : 0;
+        m_CodecCtx->rc_max_rate = m_UseCbr ? bps :
+            (m_IsWanRoute ? ((bps * 23LL) / 20LL) : ((bps * 6LL) / 5LL));
 
 
         m_CodecCtx->rc_buffer_size = ComputeVbvBufferBits(clamped, m_ActiveFps, m_IsWanRoute);
@@ -473,6 +478,10 @@ namespace osmium
         HostVideoProgress::Scope step(m_Progress, "encoder-close");
         m_LastCodecError = 0;
         m_ConvertedPixelRevision = 0;
+        m_HavePreviousLuma = false;
+        m_PreparedMotionPermille = -1;
+        m_FrameMotion = {};
+        m_GameMode = 0;
         sws_freeContext(m_Nv12ToPlanar);
         m_Nv12ToPlanar = nullptr;
         if (m_SwsCtx)
@@ -506,6 +515,7 @@ namespace osmium
         m_PqHdrActive = false;
         m_Yuv444Active = false;
         m_IsNvenc = false;
+        m_UseCbr = false;
         m_RuntimeBitrate = false;
         m_PendingForcedPts = -1;
         m_ForcedIdrMissCount = 0;
@@ -998,7 +1008,7 @@ namespace osmium
 
     bool HostVideoEncoder::TryOpenCandidate(const EncoderCandidate& cand, int fps, int bitrateKbps, bool wantHdr,
                                             bool wantYuv444, const EncoderGpuTarget* gpuTarget,
-                                            bool allowHardwareFrames, bool compatMode)
+                                            bool allowHardwareFrames, bool compatMode, bool useGameOptions)
     {
         const AVCodec* codec = avcodec_find_encoder_by_name(cand.ffmpegName);
         if (!codec) return false;
@@ -1078,14 +1088,28 @@ namespace osmium
         const bool isNvenc = (name.find("nvenc") != std::string::npos);
         const bool isAmf = (name.find("amf") != std::string::npos);
         const bool isQsv = (name.find("qsv") != std::string::npos);
+        const int gameMode = game::Mode();
+        const bool nvencQuality = isNvenc && !compatMode && useGameOptions && gameMode >= game::Balanced;
+        // A fixed budget for two-pass HEVC on LAN avoids starving rapid pans.
+        // WAN and relay streams keep headroom for repairs and rate adaptation.
+        const bool twoPassHevc = nvencQuality && gameMode == game::Quality && !m_IsWanRoute &&
+            cand.codecId == proto::VideoCodecId::HEVC;
+        bool useCbr = false;
         m_UsingQsv.store(isQsv, std::memory_order_relaxed);
         const bool qsvCompatibility = isQsv && m_QsvCompatibility;
         bool intraRefreshEnabled = false;
         if (isNvenc)
         {
-            av_opt_set(ctx->priv_data, "preset", "p1", 0);
+            const char* preset = nvencQuality ? (gameMode == game::Quality ? "p4" : "p3") : "p1";
+            if (av_opt_set(ctx->priv_data, "preset", preset, 0) < 0 && nvencQuality)
+                av_opt_set(ctx->priv_data, "preset", "p1", 0);
             av_opt_set(ctx->priv_data, "tune", compatMode ? "ll" : "ull", 0);
-            av_opt_set(ctx->priv_data, "rc", "vbr", 0);
+            useCbr = twoPassHevc && av_opt_set(ctx->priv_data, "multipass", "qres", 0) >= 0 &&
+                av_opt_set(ctx->priv_data, "rc", "cbr", 0) >= 0;
+            if (useCbr)
+                ctx->rc_min_rate = ctx->rc_max_rate = ctx->bit_rate;
+            else
+                av_opt_set(ctx->priv_data, "rc", "vbr", 0);
             av_opt_set(ctx->priv_data, "zerolatency", "1", 0);
             av_opt_set(ctx->priv_data, "delay", "0", 0);
             const bool supportsForcedIdr = av_opt_set_int(ctx->priv_data, "forced-idr", 1, 0) >= 0 ||
@@ -1098,7 +1122,9 @@ namespace osmium
 
             if (!compatMode)
             {
-                av_opt_set(ctx->priv_data, "spatial-aq", "0", 0);
+                av_opt_set_int(ctx->priv_data, "spatial-aq", nvencQuality ? 1 : 0, 0);
+                if (nvencQuality && gameMode == game::Quality && !useCbr)
+                    av_opt_set_int(ctx->priv_data, "aq-strength", 4, 0);
             }
             if (yuv444Used && name == "hevc_nvenc")
             {
@@ -1228,6 +1254,9 @@ namespace osmium
             av_buffer_unref(&pendingD3dFrames);
             avcodec_free_context(&ctx);
             m_UsingQsv.store(false, std::memory_order_relaxed);
+            if (nvencQuality)
+                return TryOpenCandidate(cand, fps, bitrateKbps, wantHdr, wantYuv444, gpuTarget,
+                                        allowHardwareFrames, compatMode, false);
             if (isNvenc && !compatMode)
             {
                 if (TryOpenCandidate(cand, fps, bitrateKbps, wantHdr, wantYuv444, gpuTarget,
@@ -1238,7 +1267,8 @@ namespace osmium
             }
             if (usedHwFrames && !compatMode)
             {
-                if (TryOpenCandidate(cand, fps, bitrateKbps, wantHdr, wantYuv444, gpuTarget, false, false))
+                if (TryOpenCandidate(cand, fps, bitrateKbps, wantHdr, wantYuv444, gpuTarget, false, false,
+                                     useGameOptions))
                 {
                     return true;
                 }
@@ -1263,7 +1293,12 @@ namespace osmium
         m_CodecId = cand.codecId;
         m_IsHardware = cand.isHardware;
         m_IsNvenc = isNvenc;
+        m_UseCbr = useCbr;
+        if (isNvenc && gameMode)
+            OSM_LOG_INFO("Game NVENC profile=%d qualityOptions=%d HEVC two-pass CBR=%d",
+                gameMode, nvencQuality ? 1 : 0, useCbr ? 1 : 0);
         m_RuntimeBitrate = isNvenc;
+        m_GameMode = gameMode;
         m_HdrActive = hdrUsed;
         m_PqHdrActive = hdrUsed;
         m_Yuv444Active = yuv444Used;
@@ -1520,6 +1555,58 @@ namespace osmium
             EncodePreparedFrame(outPackets, false);
     }
 
+    int HostVideoEncoder::SampleFrameMotion()
+    {
+        const auto& frame = *m_YuvFrame;
+        const bool p010 = frame.format == AV_PIX_FMT_P010LE;
+        const bool highBitDepth = p010 || frame.format == AV_PIX_FMT_YUV444P10LE;
+        const int sampleMax = highBitDepth ? 1023 : 255;
+        int difference = 0;
+        for (int y = 0; y < MotionRows; ++y)
+        {
+            const int row = (2 * y + 1) * frame.height / (2 * MotionRows);
+            const auto* luma = frame.data[0] + static_cast<size_t>(row) * frame.linesize[0];
+            for (int x = 0; x < MotionColumns; ++x)
+            {
+                const int column = (2 * x + 1) * frame.width / (2 * MotionColumns);
+                const uint16_t value = highBitDepth ? AV_RL16(luma + 2 * column) >> (p010 ? 6 : 0) : luma[column];
+                auto& previous = m_PreviousLuma[y * MotionColumns + x];
+                difference += std::abs(static_cast<int>(value) - previous);
+                previous = value;
+            }
+        }
+        const bool comparable = std::exchange(m_HavePreviousLuma, true);
+        const int maximumDifference = MotionRows * MotionColumns * sampleMax;
+        return comparable ? difference * 1000 / maximumDifference : -1;
+    }
+
+    bool HostVideoEncoder::ApplyCenterRoi(AVFrame& frame)
+    {
+        // FFmpeg's QSV wrapper applies ROI to H.264 and HEVC. NVENC does not consume this side data.
+        const int block = m_CodecId == proto::VideoCodecId::H264 ? 16 : 32;
+        const bool supportedCodec = m_CodecId == proto::VideoCodecId::H264 || m_CodecId == proto::VideoCodecId::HEVC;
+        const bool useRoi = m_GameMode != 0 && game::CenterRoi() && IsUsingQsv() && supportedCodec &&
+            !m_QsvCompatibility && !m_QsvRoiRejected && m_OutWidth >= 4 * block && m_OutHeight >= 4 * block;
+        auto* sideData = av_frame_get_side_data(&frame, AV_FRAME_DATA_REGIONS_OF_INTEREST);
+        if (!useRoi)
+        {
+            if (sideData) av_frame_remove_side_data(&frame, AV_FRAME_DATA_REGIONS_OF_INTEREST);
+            return false;
+        }
+        if (sideData) return true;
+
+        sideData = av_frame_new_side_data(&frame, AV_FRAME_DATA_REGIONS_OF_INTEREST, sizeof(AVRegionOfInterest));
+        if (!sideData) return false;
+        auto& roi = *reinterpret_cast<AVRegionOfInterest*>(sideData->data);
+        roi.self_size = sizeof(roi);
+        roi.left = m_OutWidth / 4 / block * block;
+        roi.right = (3 * m_OutWidth / 4) / block * block;
+        roi.top = m_OutHeight / 4 / block * block;
+        roi.bottom = (3 * m_OutHeight / 4) / block * block;
+        roi.qoffset = {-3, 51};
+        return true;
+    }
+
     bool HostVideoEncoder::PrepareFrame(const uint8_t* pixels, int srcStride, AVPixelFormat inputFormat,
                                         uint64_t pixelRevision, ID3D11Texture2D* yuv420Texture)
     {
@@ -1597,6 +1684,19 @@ namespace osmium
             if (!PrepareHardwareFrame(nullptr)) return false;
         }
 
+        if (m_GameMode != 0)
+        {
+            if (yuv420Texture)
+            {
+                m_HavePreviousLuma = false;
+                m_PreparedMotionPermille = -1;
+            }
+            else
+            {
+                m_PreparedMotionPermille = pixelsChanged || !m_HavePreviousLuma ? SampleFrameMotion() : 0;
+            }
+        }
+
         return true;
     }
 
@@ -1606,6 +1706,12 @@ namespace osmium
         const bool forcedIdr = m_ForceIdr.exchange(false);
         AVFrame* submitFrame = m_HardwareFrame ? m_HardwareFrame : m_YuvFrame;
         submitFrame->pts = m_Pts++;
+        const bool appliedRoi = m_GameMode != 0 && ApplyCenterRoi(*submitFrame);
+        if (m_GameMode != 0)
+        {
+            const auto slot = static_cast<size_t>(submitFrame->pts) % m_FrameMotion.size();
+            m_FrameMotion[slot] = {submitFrame->pts, m_PreparedMotionPermille};
+        }
         if (forcedIdr) m_PendingForcedPts = submitFrame->pts;
         if (forcedIdr)
         {
@@ -1618,6 +1724,14 @@ namespace osmium
             submitFrame->flags &= ~AV_FRAME_FLAG_KEY;
         }
 
+        const auto rejectRoiAfterError = [&]
+        {
+            if (!appliedRoi || m_QsvRoiRejected) return;
+            m_QsvRoiRejected = true;
+            av_frame_remove_side_data(submitFrame, AV_FRAME_DATA_REGIONS_OF_INTEREST);
+            OSM_LOG_WARN("HostVideoEncoder(%s) encode failed with center ROI; disabling ROI for this session",
+                         m_EncoderName.c_str());
+        };
         auto submit = [&]
         {
             const auto beginUs = NowMicros();
@@ -1643,6 +1757,7 @@ namespace osmium
                 }
                 if (r < 0)
                 {
+                    rejectRoiAfterError();
                     m_LastCodecError = r;
                     OSM_LOG_WARN("HostVideoEncoder(%s) avcodec_receive_packet failed: %d", m_EncoderName.c_str(), r);
                     return false;
@@ -1662,6 +1777,27 @@ namespace osmium
                     continue;
                 }
                 EncodedPacket pkt;
+                pkt.encodedBytes = static_cast<uint32_t>(m_Pkt->size);
+                if (m_GameMode != 0)
+                {
+                    size_t statsSize = 0;
+                    const auto* stats = av_packet_get_side_data(m_Pkt, AV_PKT_DATA_QUALITY_STATS, &statsSize);
+                    if (stats && statsSize >= sizeof(uint32_t))
+                    {
+                        const uint32_t quality = AV_RL32(stats);
+                        if (quality <= 255U * FF_QP2LAMBDA)
+                        {
+                            // The FFmpeg NVENC wrapper stores (frameAvgQP - 1) in lambda units.
+                            pkt.averageQp = static_cast<float>(quality) / FF_QP2LAMBDA + (m_IsNvenc ? 1.0f : 0.0f);
+                        }
+                    }
+                    if (m_Pkt->pts >= 0)
+                    {
+                        const auto slot = static_cast<size_t>(m_Pkt->pts) % m_FrameMotion.size();
+                        const auto& sample = m_FrameMotion[slot];
+                        if (sample.pts == m_Pkt->pts) pkt.motionPermille = sample.permille;
+                    }
+                }
                 const bool avKey = (m_Pkt->flags & AV_PKT_FLAG_KEY) != 0;
                 bool isKey = avKey;
                 if (!avKey && (m_CodecId == proto::VideoCodecId::H264 || m_CodecId == proto::VideoCodecId::HEVC))
@@ -1738,6 +1874,7 @@ namespace osmium
             {
                 return drainPackets() && !outPackets.empty();
             }
+            rejectRoiAfterError();
             m_LastCodecError = err;
             OSM_LOG_WARN("HostVideoEncoder(%s) avcodec_send_frame failed: %d", m_EncoderName.c_str(), err);
             return false;

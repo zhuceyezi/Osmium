@@ -219,6 +219,8 @@
         <ClInclude Include="src\HostInk.h"/>
         <ClInclude Include="include\OsmiumProtocol.h"/>
         <ClInclude Include="src\AdvancedTuning.h"/>
+        <ClInclude Include="src\GameTuning.h"/>
+        <ClInclude Include="src\GameVideoPolicy.h"/>
         <ClInclude Include="src\ClientAudioPlayer.h"/>
         <ClInclude Include="src\ClientInputCapture.h"/>
         <ClInclude Include="src\ClientMicCapture.h"/>

@@ -1,5 +1,6 @@
 #include "OsmiumTransport.h"
 #include "AdvancedTuning.h"
+#include "GameTuning.h"
 
 #include <mswsock.h>
 #include <iphlpapi.h>
@@ -3543,7 +3544,7 @@ namespace osmium
     int32_t OsmiumTransport::GetAuxKcpWaitSnd()
     {
         if (!m_KcpActive.load(std::memory_order_acquire)) return 0;
-        std::lock_guard<std::mutex> kl(m_KcpMutex);
+        std::lock_guard<std::mutex> kl(m_KcpAuxMutex);
         return m_KcpAux ? static_cast<int32_t>(m_KcpAux->WaitSnd()) : 0;
     }
 
@@ -3558,7 +3559,7 @@ namespace osmium
 
         bool needLaunch = false;
         {
-            std::lock_guard<std::mutex> kl(m_KcpMutex);
+            std::scoped_lock kl(m_KcpMutex, m_KcpAuxMutex);
             const int kcpInterval = std::clamp(GetAdvancedTuning().kcpIntervalMs.load(std::memory_order_relaxed), 5, 40);
             const int kcpMinRto = std::clamp(GetAdvancedTuning().kcpMinRtoMs.load(std::memory_order_relaxed), 10, 100);
             const int kcpWnd = std::clamp(GetAdvancedTuning().kcpWndSize.load(std::memory_order_relaxed), 32, 512);
@@ -3589,7 +3590,7 @@ namespace osmium
         {
             m_KcpPumpThread = std::thread(&OsmiumTransport::KcpPumpLoop, this);
         }
-        m_KcpPumpCv.notify_one();
+        WakeKcpPump();
     }
 
     void OsmiumTransport::StopKcp()
@@ -3617,7 +3618,7 @@ namespace osmium
             }
         }
         {
-            std::lock_guard<std::mutex> kl(m_KcpMutex);
+            std::scoped_lock kl(m_KcpMutex, m_KcpAuxMutex, m_KcpDeliveredMutex);
             m_KcpCtrl.reset();
             m_KcpAux.reset();
             m_AuxChunkRoute = {};
@@ -3652,52 +3653,66 @@ namespace osmium
         }
     }
 
+    void OsmiumTransport::WakeKcpPump()
+    {
+        {
+            std::lock_guard<std::mutex> controlLock(m_KcpMutex);
+            m_KcpPumpSignaled = true;
+        }
+        m_KcpPumpCv.notify_one();
+    }
+
     void OsmiumTransport::KcpPumpLoop()
     {
         while (!m_Closed.load(std::memory_order_acquire))
         {
             std::vector<std::vector<uint8_t>> ctrlSegs;
             std::vector<std::vector<uint8_t>> auxSegs;
+            const uint32_t nowMs = static_cast<uint32_t>(NowMillis());
+            uint32_t nextMs = nowMs + 15U;
             {
-                std::unique_lock<std::mutex> kl(m_KcpMutex);
-                if (m_KcpStop || !m_KcpActive.load(std::memory_order_acquire))
-                {
-                    break;
-                }
-                const uint32_t nowMs = static_cast<uint32_t>(NowMillis());
+                std::lock_guard<std::mutex> controlLock(m_KcpMutex);
+                if (m_KcpStop || !m_KcpActive.load(std::memory_order_acquire)) break;
+                m_KcpPumpSignaled = false;
                 if (m_KcpCtrl)
                 {
                     m_KcpCtrl->Update(nowMs, ctrlSegs, 0U);
+                    if (ctrlSegs.empty())
+                    {
+                        const uint32_t controlNext = m_KcpCtrl->Check(nowMs);
+                        if (static_cast<int32_t>(controlNext - nextMs) < 0) nextMs = controlNext;
+                    }
                 }
-                if (m_KcpAux)
+            }
+
+            // Control retransmits can proceed while the auxiliary file/clipboard window is busy.
+            const bool inputPriority = game::Mode() != game::Original;
+            if (inputPriority && !ctrlSegs.empty()) SendKcpSegments(ctrlSegs);
+            {
+                std::lock_guard<std::mutex> auxLock(m_KcpAuxMutex);
+                if (m_KcpAux && m_KcpActive.load(std::memory_order_acquire))
                 {
                     m_KcpAux->Update(nowMs, auxSegs, 24U);
+                    if (ctrlSegs.empty() && auxSegs.empty())
+                    {
+                        const uint32_t auxNext = m_KcpAux->Check(nowMs);
+                        if (static_cast<int32_t>(auxNext - nextMs) < 0) nextMs = auxNext;
+                    }
                 }
-                if (ctrlSegs.empty() && auxSegs.empty())
+            }
+            if (!inputPriority && !ctrlSegs.empty()) SendKcpSegments(ctrlSegs);
+            if (!auxSegs.empty()) SendKcpSegments(auxSegs);
+
+            if (ctrlSegs.empty() && auxSegs.empty())
+            {
+                std::unique_lock<std::mutex> controlLock(m_KcpMutex);
+                if (m_KcpStop || !m_KcpActive.load(std::memory_order_acquire)) break;
+                const int32_t diff = static_cast<int32_t>(nextMs - static_cast<uint32_t>(NowMillis()));
+                const uint32_t sleepMs = static_cast<uint32_t>(std::clamp<int32_t>(diff, 2, 20));
+                m_KcpPumpCv.wait_for(controlLock, std::chrono::milliseconds(sleepMs), [this]
                 {
-                    uint32_t nextMs = nowMs + 15U;
-                    if (m_KcpCtrl)
-                    {
-                        const uint32_t cNext = m_KcpCtrl->Check(nowMs);
-                        if (static_cast<int32_t>(cNext - nextMs) < 0) nextMs = cNext;
-                    }
-                    if (m_KcpAux)
-                    {
-                        const uint32_t aNext = m_KcpAux->Check(nowMs);
-                        if (static_cast<int32_t>(aNext - nextMs) < 0) nextMs = aNext;
-                    }
-                    const int32_t diff = static_cast<int32_t>(nextMs - nowMs);
-                    const uint32_t sleepMs = static_cast<uint32_t>(std::clamp<int32_t>(diff, 2, 20));
-                    m_KcpPumpCv.wait_for(kl, std::chrono::milliseconds(sleepMs));
-                }
-            }
-            if (!ctrlSegs.empty())
-            {
-                SendKcpSegments(ctrlSegs);
-            }
-            if (!auxSegs.empty())
-            {
-                SendKcpSegments(auxSegs);
+                    return m_KcpStop || m_KcpPumpSignaled;
+                });
             }
         }
     }
@@ -3725,23 +3740,28 @@ namespace osmium
         std::vector<std::vector<uint8_t>> ackSegs;
         bool delivered = false;
         {
-            std::lock_guard<std::mutex> kl(m_KcpMutex);
-            kcp::KcpSession* sess = (conv == proto::kKcpConvControl) ? m_KcpCtrl.get() : m_KcpAux.get();
+            const bool control = conv == proto::kKcpConvControl;
+            std::lock_guard<std::mutex> channelLock(control ? m_KcpMutex : m_KcpAuxMutex);
+            kcp::KcpSession* sess = control ? m_KcpCtrl.get() : m_KcpAux.get();
             if (!sess) return false;
             const uint32_t nowMs = static_cast<uint32_t>(NowMillis());
             if (sess->Input(segData, segLen, nowMs) == 0)
             {
-                std::vector<uint8_t> msg;
-                while (sess->Recv(msg))
                 {
-                    if (!msg.empty())
+                    std::lock_guard<std::mutex> deliveryLock(m_KcpDeliveredMutex);
+                    std::vector<uint8_t> msg;
+                    while (sess->Recv(msg))
                     {
-                        m_KcpDeliveredQueue.push_back(std::move(msg));
-                        msg.clear();
+                        if (!msg.empty())
+                        {
+                            m_KcpDeliveredQueue.push_back(std::move(msg));
+                            msg.clear();
+                        }
                     }
                 }
-                sess->Flush(nowMs, ackSegs, (conv == proto::kKcpConvAux) ? 24U : 0U);
+                sess->Flush(nowMs, ackSegs, control ? 0U : 24U);
             }
+            std::lock_guard<std::mutex> deliveryLock(m_KcpDeliveredMutex);
             if (!m_KcpDeliveredQueue.empty())
             {
                 outPlaintext = std::move(m_KcpDeliveredQueue.front());
@@ -3753,7 +3773,7 @@ namespace osmium
         {
             SendKcpSegments(ackSegs);
         }
-        m_KcpPumpCv.notify_one();
+        WakeKcpPump();
         return delivered;
     }
 
@@ -3778,8 +3798,9 @@ namespace osmium
                 std::vector<std::vector<uint8_t>> outSegs;
                 bool sent = false;
                 {
-                    std::lock_guard<std::mutex> kl(m_KcpMutex);
-                    kcp::KcpSession* sess = (conv == proto::kKcpConvControl) ? m_KcpCtrl.get() : m_KcpAux.get();
+                    const bool control = conv == proto::kKcpConvControl;
+                    std::lock_guard<std::mutex> channelLock(control ? m_KcpMutex : m_KcpAuxMutex);
+                    kcp::KcpSession* sess = control ? m_KcpCtrl.get() : m_KcpAux.get();
                     if (sess)
                     {
                         const uint32_t nowMs = static_cast<uint32_t>(NowMillis());
@@ -3805,7 +3826,7 @@ namespace osmium
                     {
                         SendKcpSegments(outSegs);
                     }
-                    m_KcpPumpCv.notify_one();
+                    WakeKcpPump();
                     return true;
                 }
             }
@@ -4054,7 +4075,7 @@ namespace osmium
 
         if (!m_RelayMode.load(std::memory_order_acquire) && m_KcpActive.load(std::memory_order_acquire))
         {
-            std::lock_guard<std::mutex> kl(m_KcpMutex);
+            std::lock_guard<std::mutex> deliveryLock(m_KcpDeliveredMutex);
             if (!m_KcpDeliveredQueue.empty())
             {
                 outPlaintext = std::move(m_KcpDeliveredQueue.front());

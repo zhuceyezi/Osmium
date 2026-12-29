@@ -19,7 +19,9 @@ public static partial class ServiceAutoStartHelper
     public const string ServiceSessionFileName = "osmium_account_session.svc.dat";
     public const string ServiceIdentityFileName = "osmium_identity.svc.dat";
 
-    public const string DesktopUiActiveMutexName = @"Global\OsmiumDesktopUiActive";
+    public static string DesktopUiActiveMutexName => SettingsService.IsPortable
+        ? @"Global\OsmiumGamePortableDesktopUiActive"
+        : @"Global\OsmiumDesktopUiActive";
     public const string ServiceHostYieldEventName = @"Global\OsmiumServiceHostYield";
     public const string ServiceHostForceYieldEventName = @"Global\OsmiumServiceHostForceYield";
     public const string ServiceHostStopEventName = @"Global\OsmiumServiceHostStop";
@@ -188,6 +190,9 @@ public static partial class ServiceAutoStartHelper
 
     public static bool IsServiceAutoStartEnabled()
     {
+        // A portable game session must never publish its identity, account or
+        // settings to an existing system-wide Osmium installation.
+        if (SettingsService.IsPortable) return false;
         try
         {
             using var key = Registry.LocalMachine.OpenSubKey(RegistryKeyPath, writable: false);
@@ -363,6 +368,7 @@ public static partial class ServiceAutoStartHelper
 
     public static void RemoveServiceIdentityFile()
     {
+        if (SettingsService.IsPortable) return;
         try
         {
             string profileDir = GetServiceProfileDirectory();
@@ -393,6 +399,7 @@ public static partial class ServiceAutoStartHelper
 
     public static void RemoveServiceSessionFile()
     {
+        if (SettingsService.IsPortable) return;
         try
         {
             string profileDir = GetServiceProfileDirectory();

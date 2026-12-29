@@ -538,6 +538,45 @@ public sealed partial class SettingsPage : Page
         RefreshSessionClipboardControls(locked);
     }
 
+    private void GameProfileCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || GameProfileCombo.SelectedItem is not ComboBoxItem item ||
+            !int.TryParse(item.Tag?.ToString(), out int profile)) return;
+
+        var service = App.Engine.SettingsService;
+        var settings = service.Settings;
+        if (settings.GameProfile == profile) return;
+
+        settings.GameProfile = profile;
+        UpdateGameControlsEnabled(settings);
+        UpdateAdvancedControlsEnabled();
+        service.SaveSettings();
+        App.Engine.ApplyGameTuning();
+    }
+
+    private void GameOptions_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+
+        var service = App.Engine.SettingsService;
+        var settings = service.Settings;
+        if (settings.GameProfile == 0) return;
+
+        settings.GameSmoothPresentation = GameSmoothPresentationSwitch.IsOn;
+        settings.GameCenterRoi = GameCenterRoiSwitch.IsOn;
+        service.SaveSettings();
+        App.Engine.ApplyGameTuning();
+    }
+
+    private void UpdateGameControlsEnabled(OsmiumSettings settings)
+    {
+        bool original = settings.GameProfile == 0;
+        GameSmoothPresentationSwitch.IsEnabled = !original;
+        GameCenterRoiSwitch.IsEnabled = !original;
+        VsyncSwitch.IsEnabled = original;
+        FramePacingSwitch.IsEnabled = original && settings.EnableVsync;
+    }
+
     private void SettingSwitch_Toggled(object sender, RoutedEventArgs e)
     {
         if (_loading) return;
@@ -546,9 +585,12 @@ public sealed partial class SettingsPage : Page
         bool yuvChanged = s.EnableYuv444 != EnableYuv444Switch.IsOn;
 
         s.AutoAdjustBitrate = AutoAdjustBitrateSwitch.IsOn;
-        s.EnableVsync = VsyncSwitch.IsOn;
-        FramePacingSwitch.IsEnabled = s.EnableVsync;
-        s.EnableFramePacing = FramePacingSwitch.IsOn;
+        if (s.GameProfile == 0)
+        {
+            s.EnableVsync = VsyncSwitch.IsOn;
+            s.EnableFramePacing = FramePacingSwitch.IsOn;
+            UpdateGameControlsEnabled(s);
+        }
         s.EnableHdr = EnableHdrSwitch.IsOn;
         s.EnableYuv444 = EnableYuv444Switch.IsOn;
         s.ShowPerformanceOverlay = PerfOverlaySwitch.IsOn;
@@ -591,7 +633,7 @@ public sealed partial class SettingsPage : Page
     private void UpdateServiceAutoStartRowVisibility()
     {
         if (RowServiceAutoStart == null || ServiceAutoStartDivider == null) return;
-        bool visible = LaunchOnStartupSwitch.IsOn || ServiceAutoStartSwitch.IsOn;
+        bool visible = !SettingsService.IsPortable && (LaunchOnStartupSwitch.IsOn || ServiceAutoStartSwitch.IsOn);
         Visibility v = visible ? Visibility.Visible : Visibility.Collapsed;
         RowServiceAutoStart.Visibility = v;
         ServiceAutoStartDivider.Visibility = v;
@@ -817,6 +859,12 @@ public sealed partial class SettingsPage : Page
     private void RefreshHostSystemServiceRowStatus()
     {
         if (RowHostSystemService == null) return;
+        if (SettingsService.IsPortable)
+        {
+            RowHostSystemService.Visibility = Visibility.Collapsed;
+            HostSystemServiceDivider.Visibility = Visibility.Collapsed;
+            return;
+        }
         bool ready = SystemServiceHelper.IsServiceReady();
         RowHostSystemService.Description = ready
             ? LocalizationService.GetString("Host_SystemServiceReady")

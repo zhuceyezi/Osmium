@@ -229,7 +229,7 @@ public partial class App : Application
             MainWindowInstance.Activate();
         }
 
-        _ = InputDriverSetup.InstallMissingOnLaunchAsync();
+        if (!SettingsService.IsPortable) _ = InputDriverSetup.InstallMissingOnLaunchAsync();
         if (!Program.StartupUpdateChecked) _ = CheckForUpdateAsync();
     }
 

@@ -229,6 +229,19 @@ public unsafe struct OsmiumClientStats
     private fixed byte _peerEndpoint[64];
     private fixed byte _localEndpoint[64];
     public int LinkSilentMs;
+    public double FrameP95Ms;
+    public double FrameP99Ms;
+    public double OnePercentLowFps;
+    public double QueueDelayMs;
+    public double PresentMs;
+    public double HostCaptureMs;
+    public double HostEncodeMs;
+    public double HostSendQueueMs;
+    public double HostSendMs;
+    public double HostQp;
+    public uint QueueDepth;
+    public uint SkippedRenders;
+    public uint GameTelemetryFlags;
 
     public string CodecName
     {
@@ -619,6 +632,10 @@ public static partial class NativeMethods
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial void Osmium_SetAdvancedTuning(in OsmiumAdvancedTuning tuning);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_SetGameTuning(int profile, int smooth, int centerRoi);
 
     [LibraryImport(DllName, StringMarshalling = StringMarshalling.Custom, StringMarshallingCustomType = typeof(AnsiStringMarshaller))]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]

@@ -644,6 +644,13 @@
   <data name="Session_OsdPacketLossSimpleFmt" xml:space="preserve"><value>Loss: {0}% - Drops {1}</value></data>
   <data name="Session_OsdPacketLossDetailedFmt" xml:space="preserve"><value>Loss: {0}% - {1}/{2} - Drops {3}</value></data>
   <data name="Session_OsdDecodeFmt" xml:space="preserve"><value>Decode: {0} ms</value></data>
+  <data name="Session_OsdFrameTimeFmt" xml:space="preserve"><value>Frame time p95 / p99 · {0:F1} / {1:F1} ms</value></data>
+  <data name="Session_OsdLowFpsFmt" xml:space="preserve"><value>1% low · {0}</value></data>
+  <data name="Session_OsdDecodeQueueFmt" xml:space="preserve"><value>Decode queue · {0:F1} ms / {1} frames</value></data>
+  <data name="Session_OsdPresentFmt" xml:space="preserve"><value>Present wait · {0:F1} ms / {1} render skips total</value></data>
+  <data name="Session_OsdHostCaptureEncodeFmt" xml:space="preserve"><value>Host capture / encode · {0:F1} / {1:F1} ms · QP {2}</value></data>
+  <data name="Session_OsdHostSendFmt" xml:space="preserve"><value>Host send queue / send · {0:F1} / {1:F1} ms</value></data>
+  <data name="Session_DbgLineGameFpsPathFmt" xml:space="preserve"><value>Frame rate : Request {0} / Host target {1} / Receive {2} FPS - Host {3} / Client {4} Hz - Smoother display {5}</value></data>
   <data name="Session_OsdCodecFmt" xml:space="preserve"><value>Codec: {0} / {1} - {2} {3}</value></data>
   <data name="Session_OsdMouseVirtual" xml:space="preserve"><value>Host Mouse</value></data>
   <data name="Session_OsdMouseSmartVirtual" xml:space="preserve"><value>Smart Virtual</value></data>
@@ -1398,6 +1405,17 @@
   <data name="Adv_PresentFollowVsync" xml:space="preserve"><value>Follow VSync</value></data>
   <data name="Adv_PresentImmediate" xml:space="preserve"><value>Immediate</value></data>
   <data name="Adv_PresentForceVsync" xml:space="preserve"><value>Force VSync</value></data>
+  <data name="Adv_GameProfile" xml:space="preserve"><value>Game Streaming Profile</value></data>
+  <data name="Adv_GameProfileDesc" xml:space="preserve"><value>Applies when hosting or controlling. Reconnect to apply all changes. Encoding presets require NVENC.</value></data>
+  <data name="Adv_GameOriginal" xml:space="preserve"><value>Original</value></data>
+  <data name="Adv_GameCompetitive" xml:space="preserve"><value>Competitive</value></data>
+  <data name="Adv_GameBalanced" xml:space="preserve"><value>Balanced</value></data>
+  <data name="Adv_GameQuality" xml:space="preserve"><value>Quality</value></data>
+  <data name="Adv_GameSmoothPresentation" xml:space="preserve"><value>Smoother Display</value></data>
+  <data name="Adv_GameSmoothPresentationDesc" xml:space="preserve"><value>Sync game frames to the display refresh to reduce tearing. This can add latency.</value></data>
+  <data name="Adv_GameCenterRoi" xml:space="preserve"><value>Prioritize Center Detail</value></data>
+  <data name="Adv_GameCenterRoiDesc" xml:space="preserve"><value>Give the center of the picture more encoding detail. Requires Intel QSV with H.264 or HEVC.</value></data>
+  <data name="Adv_GameLegacySyncDesc" xml:space="preserve"><value>Available with the Original profile.</value></data>
   <data name="Adv_SwDecodeThreads" xml:space="preserve"><value>Software Decode Threads</value></data>
   <data name="Adv_HostGpuZeroCopy" xml:space="preserve"><value>Host GPU Zero-Copy Encode</value></data>
   <data name="Adv_HostFecMode" xml:space="preserve"><value>Host Video FEC</value></data>

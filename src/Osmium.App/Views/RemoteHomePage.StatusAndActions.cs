@@ -9,6 +9,7 @@ using Osmium.App.Helpers;
 using Osmium.App.Services;
 using Osmium.Core.Models;
 using Osmium.Core.Network;
+using Osmium.Core.Services;
 
 namespace Osmium.App.Views;
 
@@ -49,7 +50,7 @@ public sealed partial class RemoteHomePage : Page
     {
         if (SystemServiceBar == null) return;
 
-        bool shouldShow = !_systemServiceBarDismissed
+        bool shouldShow = !SettingsService.IsPortable && !_systemServiceBarDismissed
                           && !SystemServiceHelper.IsServiceReady();
 
         SystemServiceBar.Visibility = shouldShow ? Visibility.Visible : Visibility.Collapsed;

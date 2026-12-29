@@ -8,6 +8,8 @@
 ![Stars](https://img.shields.io/github/stars/OsmiumRemote/Osmium?style=flat&color=yellow)
 ![Downloads](https://img.shields.io/github/downloads/OsmiumRemote/Osmium/total?style=flat&color=blue)
 
+本分支为 Osmium Game。请先看[游戏版使用和构建说明](README-Game.md)。下方的下载链接指向上游发行版。
+
 ### 支持4K+和最高240FPS及HDR与P2P直连！一款开源、永久免费的低延迟远程桌面协助与游戏串流软件
 
 **如果这个项目对你有帮助，欢迎点一个Star支持持续开发**

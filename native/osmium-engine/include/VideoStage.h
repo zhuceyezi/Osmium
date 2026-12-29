@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -58,7 +59,21 @@ namespace osmium::video
             return m_Idle.wait_for(lock, timeout, [this] { return !m_Busy; });
         }
 
-        void Submit(Job&& job)
+        bool Idle()
+        {
+            std::lock_guard lock(m_Mutex);
+            return !m_Busy;
+        }
+
+        bool HasQueuedJob()
+        {
+            std::lock_guard lock(m_Mutex);
+            return m_Next.has_value();
+        }
+
+        // Only the game sender admits one job behind the active job. The
+        // encoder keeps its single slot because its prepared frame is mutable.
+        void Submit(Job&& job, bool queueBehindActive = false)
         {
             if (!Threaded())
             {
@@ -67,7 +82,14 @@ namespace osmium::video
             }
             {
                 std::unique_lock lock(m_Mutex);
-                m_Idle.wait(lock, [this] { return !m_Busy; });
+                m_Idle.wait(lock, [this, queueBehindActive] {
+                    return !m_Busy || (queueBehindActive && !m_Next);
+                });
+                if (m_Busy)
+                {
+                    m_Next.emplace(std::move(job));
+                    return;
+                }
                 m_Job = std::move(job);
                 m_Busy = true;
             }
@@ -86,8 +108,13 @@ namespace osmium::video
                 m_Consume(m_Job);
                 m_Job = Job{};
                 lock.lock();
-                m_Busy = false;
-                m_Idle.notify_one();
+                if (m_Next)
+                {
+                    m_Job = std::move(*m_Next);
+                    m_Next.reset();
+                }
+                else m_Busy = false;
+                m_Idle.notify_all();
             }
         }
 
@@ -96,6 +123,7 @@ namespace osmium::video
         std::condition_variable m_Ready;
         std::condition_variable m_Idle;
         Job m_Job{};
+        std::optional<Job> m_Next;
         bool m_Stopping = false;
         bool m_Busy = false;
         std::thread m_Worker;

@@ -1014,7 +1014,45 @@ public sealed partial class RemoteSessionWindow : Window
             }
         }
 
+        UpdateGameOsd(in s, detail == OsdDetailLevel.Detailed);
         SyncOsdShadow();
+    }
+
+    private void UpdateGameOsd(in OsmiumClientStats stats, bool detailed)
+    {
+        const uint clientTelemetry = 1;
+        const uint hostTelemetry = 2;
+        bool showClient = detailed && (stats.GameTelemetryFlags & clientTelemetry) != 0;
+        bool showHost = detailed && (stats.GameTelemetryFlags & hostTelemetry) != 0;
+        OsdTextPanel.MinWidth = showClient || showHost ? 248 : 0;
+
+        var clientVisibility = showClient ? Visibility.Visible : Visibility.Collapsed;
+        OsdFrameTimeText.Visibility = clientVisibility;
+        OsdLowFpsText.Visibility = clientVisibility;
+        OsdDecodeQueueText.Visibility = clientVisibility;
+        OsdPresentText.Visibility = clientVisibility;
+        if (showClient)
+        {
+            OsdFrameTimeText.Text = LocalizationService.Format("Session_OsdFrameTimeFmt",
+                stats.FrameP95Ms, stats.FrameP99Ms);
+            OsdLowFpsText.Text = LocalizationService.Format("Session_OsdLowFpsFmt",
+                stats.OnePercentLowFps > 0 ? $"{stats.OnePercentLowFps:F1} FPS" : "—");
+            OsdDecodeQueueText.Text = LocalizationService.Format("Session_OsdDecodeQueueFmt",
+                stats.QueueDelayMs, stats.QueueDepth);
+            OsdPresentText.Text = LocalizationService.Format("Session_OsdPresentFmt",
+                stats.PresentMs, stats.SkippedRenders);
+        }
+
+        var hostVisibility = showHost ? Visibility.Visible : Visibility.Collapsed;
+        OsdHostCaptureEncodeText.Visibility = hostVisibility;
+        OsdHostSendText.Visibility = hostVisibility;
+        if (showHost)
+        {
+            OsdHostCaptureEncodeText.Text = LocalizationService.Format("Session_OsdHostCaptureEncodeFmt",
+                stats.HostCaptureMs, stats.HostEncodeMs, stats.HostQp >= 0 ? $"{stats.HostQp:F1}" : "—");
+            OsdHostSendText.Text = LocalizationService.Format("Session_OsdHostSendFmt",
+                stats.HostSendQueueMs, stats.HostSendMs);
+        }
     }
 
     private static string FormatTransportRouteLabel(int route) => route switch
@@ -1067,11 +1105,15 @@ public sealed partial class RemoteSessionWindow : Window
         int hostHz = _hostStatus.Displays.FirstOrDefault(d => d.Index == _hostStatus.ActiveDisplayIndex)?.RefreshRate ??
                      0;
         int clientHz = GetSessionMonitorRefreshRate();
-        sb.AppendLine(LocalizationService.Format("Session_DbgLineFpsPathFmt",
+        var settings = App.Engine.SettingsService.Settings;
+        bool originalMode = settings.GameProfile == 0;
+        bool presentationSync = originalMode ? _enableVsync : settings.GameSmoothPresentation;
+        sb.AppendLine(LocalizationService.Format(
+            originalMode ? "Session_DbgLineFpsPathFmt" : "Session_DbgLineGameFpsPathFmt",
             _currentFps, _hostStatus.Fps > 0 ? _hostStatus.Fps.ToString() : "—",
             _receivedVideoFps?.ToString("F1") ?? "—",
             hostHz > 0 ? hostHz.ToString() : "—", clientHz > 0 ? clientHz.ToString() : "—",
-            LocalizationService.GetString(_enableVsync ? "Common_On" : "Common_Off")));
+            LocalizationService.GetString(presentationSync ? "Common_On" : "Common_Off")));
         sb.AppendLine(LocalizationService.Format("Session_DbgLineBitrateFmt", $"{_requestedBitrateKbps / 1000.0:F1}",
             _hostStatus.BitrateKbps > 0 ? $"{_hostStatus.BitrateKbps / 1000.0:F1}" : "—", $"{s.BitrateMbps:F2}"));
         sb.AppendLine(LocalizationService.Format("Session_DbgLineDurationFmt", elapsedStr));
@@ -1375,10 +1417,22 @@ public sealed partial class RemoteSessionWindow : Window
 
     private void VsyncMenuItem_Click(object sender, RoutedEventArgs e)
     {
-        if (_isUpdatingUi || _clientHandle == IntPtr.Zero) return;
+        if (_isUpdatingUi || _clientHandle == IntPtr.Zero || App.Engine.SettingsService.Settings.GameProfile != 0)
+        {
+            UpdateVsyncMenu();
+            return;
+        }
         _enableVsync = VsyncMenuItem.IsChecked;
         SaveSessionProfile();
         NativeMethods.Osmium_ClientSetVsync(_clientHandle, _enableVsync ? 1 : 0);
+    }
+
+    private void UpdateVsyncMenu()
+    {
+        var settings = App.Engine.SettingsService.Settings;
+        bool originalMode = settings.GameProfile == 0;
+        VsyncMenuItem.IsEnabled = originalMode;
+        VsyncMenuItem.IsChecked = originalMode ? _enableVsync : settings.GameSmoothPresentation;
     }
 
     private void MouseModeMenuItem_Click(object sender, RoutedEventArgs e)
@@ -1744,6 +1798,7 @@ public sealed partial class RemoteSessionWindow : Window
 
     private void SessionMenuFlyout_Opened(object? sender, object e)
     {
+        UpdateVsyncMenu();
         UpdateNetworkOsdMenu();
         UpdateRelayMenuItems();
         ShellAssistanceMenuItem.IsEnabled = ShellMapping != null;

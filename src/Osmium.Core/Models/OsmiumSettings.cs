@@ -638,6 +638,12 @@ public sealed class OsmiumSettings : IJsonOnDeserializing
         set;
     } = false;
 
+    public int GameProfile { get; set; } = 1;
+
+    public bool GameSmoothPresentation { get; set; }
+
+    public bool GameCenterRoi { get; set; }
+
     public bool EnableHdr
     {
         get;

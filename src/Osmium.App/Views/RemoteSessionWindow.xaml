@@ -186,6 +186,36 @@
                                    Foreground="#FFE2E8F0"
                                    Visibility="Collapsed"
                                    IsHitTestVisible="False" />
+                        <TextBlock x:Name="OsdFrameTimeText"
+                                   FontSize="11"
+                                   Foreground="#FFE2E8F0"
+                                   Visibility="Collapsed"
+                                   IsHitTestVisible="False" />
+                        <TextBlock x:Name="OsdLowFpsText"
+                                   FontSize="11"
+                                   Foreground="#FFE2E8F0"
+                                   Visibility="Collapsed"
+                                   IsHitTestVisible="False" />
+                        <TextBlock x:Name="OsdDecodeQueueText"
+                                   FontSize="11"
+                                   Foreground="#FFE2E8F0"
+                                   Visibility="Collapsed"
+                                   IsHitTestVisible="False" />
+                        <TextBlock x:Name="OsdPresentText"
+                                   FontSize="11"
+                                   Foreground="#FFE2E8F0"
+                                   Visibility="Collapsed"
+                                   IsHitTestVisible="False" />
+                        <TextBlock x:Name="OsdHostCaptureEncodeText"
+                                   FontSize="11"
+                                   Foreground="#FFE2E8F0"
+                                   Visibility="Collapsed"
+                                   IsHitTestVisible="False" />
+                        <TextBlock x:Name="OsdHostSendText"
+                                   FontSize="11"
+                                   Foreground="#FFE2E8F0"
+                                   Visibility="Collapsed"
+                                   IsHitTestVisible="False" />
                     </StackPanel>
                 </Grid>
             </controls:CursorLockGrid>

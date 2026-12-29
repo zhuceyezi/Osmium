@@ -96,6 +96,7 @@ namespace osmium
             uint32_t presented = 0;
             uint32_t frameId = 0;
             uint32_t deferred = 0;
+            uint32_t renderSkipped = 0;
             uint64_t presentUs = 0;
         };
 
@@ -168,7 +169,12 @@ namespace osmium
         bool InitQuadRenderer();
         bool EnsureDecoder(proto::VideoCodecId codecId, int width, int height, uint8_t colorFlags, bool isKeyFrame);
         enum class PresentKind { Repaint, Latest, CatchUp };
+        bool GamePresentReadyLocked();
         bool PresentSwapChainLocked(PresentKind kind);
+        HRESULT CreateVideoSwapChain(DXGI_SWAP_CHAIN_DESC1 desc, HWND hwnd);
+        void CloseFrameLatencyHandle();
+        bool DrawDecodedFrameLocked(uint8_t colorFlags, const OsmiumClientStats& stats);
+        void ClearRetainedFrame();
         uint32_t DecodedFrameId() const
         {
             // Use the decoder output even when rendering a cross-GPU staging copy without timestamps.
@@ -219,6 +225,10 @@ namespace osmium
         Microsoft::WRL::ComPtr<ID3D11DeviceContext> m_HwDecodeContext;
         Microsoft::WRL::ComPtr<IDXGIFactory2> m_Factory;
         Microsoft::WRL::ComPtr<IDXGISwapChain1> m_SwapChain;
+        HANDLE m_FrameLatencyHandle = nullptr;
+        bool m_GameFrameSlotGranted = false;
+        uint64_t m_GameFrameSlotWaitSinceUs = 0;
+        uint64_t m_GameRetryPresentUs = 0;
         bool m_NonblockingPresent = true;
         bool m_PresentDeferred = false;
         uint32_t m_DeferredFrameId = 0;
@@ -303,6 +313,12 @@ namespace osmium
         AVBufferRef* m_HwDeviceCtx = nullptr;
         AVFrame* m_Frame = nullptr;
         AVFrame* m_SwFrame = nullptr;
+        std::array<int, 2> m_CrossGpuTransferSize{};
+        AVFrame* m_RetainedFrame = nullptr;
+        uint8_t m_RetainedColorFlags = 0;
+        OsmiumClientStats m_RetainedStats{};
+        uint64_t m_RenderSkipSinceUs = 0;
+        unsigned m_ConsecutiveRenderSkips = 0;
         AVPacket* m_Pkt = nullptr;
         SwsContext* m_SwsCtx = nullptr;
         int m_SwsW = 0;

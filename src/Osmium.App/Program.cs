@@ -17,7 +17,7 @@ namespace Osmium.App;
 
 public static class Program
 {
-    internal const string SingleInstanceKey = "Osmium";
+    internal static string SingleInstanceKey => SettingsService.IsPortable ? "OsmiumGamePortable" : "Osmium";
     private const uint MbOk = 0x00000000;
     private const uint MbIconError = 0x00000010;
     private static int _reportedFatalError;
@@ -145,9 +145,11 @@ public static class Program
             }
 
             startApp:
-            var startupUpdate = StartupWindowsUpdate.Check(LaunchedAtStartup,
-                args?.Contains("--skip-update", StringComparer.OrdinalIgnoreCase) == true,
-                args?.Contains("--update-failed", StringComparer.OrdinalIgnoreCase) == true);
+            var startupUpdate = SettingsService.IsPortable
+                ? StartupUpdateResult.Checked
+                : StartupWindowsUpdate.Check(LaunchedAtStartup,
+                    args?.Contains("--skip-update", StringComparer.OrdinalIgnoreCase) == true,
+                    args?.Contains("--update-failed", StringComparer.OrdinalIgnoreCase) == true);
             StartupUpdateChecked = startupUpdate != StartupUpdateResult.Legacy;
             if (startupUpdate == StartupUpdateResult.RecoveryFailed)
             {
@@ -162,7 +164,7 @@ public static class Program
                 return;
             }
 
-            if (LaunchedAtStartup && ServiceAutoStartHelper.IsServiceHostStreaming())
+            if (LaunchedAtStartup && !SettingsService.IsPortable && ServiceAutoStartHelper.IsServiceHostStreaming())
             {
                 ServiceAutoStartHelper.SignalServiceHostYield(force: false);
                 while (ServiceAutoStartHelper.IsServiceHostStreaming())

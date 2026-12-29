@@ -120,7 +120,8 @@ namespace osmium::video
 
         int Observe(uint64_t now, uint32_t rttMs, uint32_t lossPermille, int offeredVideoKbps,
                     int current, int applied, int ceiling, bool disruptiveEncoder, bool pressured,
-                    BitrateProbePath path = BitrateProbePath::Wan, bool highFps = false)
+                    BitrateProbePath path = BitrateProbePath::Wan, bool highFps = false,
+                    bool complexScene = false)
         {
             const bool relay = path == BitrateProbePath::Relay;
             if (pressured || lossPermille >= 20) return Interrupt(now, current);
@@ -192,10 +193,13 @@ namespace osmium::video
                 (!fastRelayStart && now - lastChangeMs < settleMs)) return current;
 
             const bool rapid = !gentleProbe && !cautious && failures == 0 && (!retryAtMs || now - cleanSinceMs >= 1400);
-            const int step = sustainedRelay ? std::clamp(current / (disruptiveEncoder ? 8 : 14), 400, 1200) :
+            int step = sustainedRelay ? std::clamp(current / (disruptiveEncoder ? 8 : 14), 400, 1200) :
                              rapid ? std::clamp(current * 65 / 100,
                                                recovering ? 1200 : 500, recovering ? 3500 : 12000)
                                    : std::clamp(current / 5, 120, 3500);
+            if (complexScene && rapid && hasEnoughTraffic &&
+                !sustainedRelay && !lossPermille && applied == current)
+                step += (std::min)(step / (disruptiveEncoder ? 6 : 4), 2000);
             previousKbps = current;
             lastChangeMs = now;
             probeRttMs = rttMs;

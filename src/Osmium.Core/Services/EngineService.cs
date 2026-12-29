@@ -254,6 +254,7 @@ public sealed class EngineService : IDisposable
             SettingsService.KeepAwakeSaved += ApplyKeepAwakeSetting;
             ApplyKeepAwakeSetting(SettingsService.Settings.KeepAwake);
             ApplyAdvancedTuning();
+            ApplyGameTuning();
             RefreshDisplays();
             RefreshGpus();
             _ = Task.Run(ProbeCapabilitiesSafe);
@@ -271,6 +272,24 @@ public sealed class EngineService : IDisposable
     }
 
     private void ApplyKeepAwakeSetting(bool enabled) => _sleepPrevention?.SetEnabled(enabled);
+
+    public void ApplyGameTuning()
+    {
+        if (!_initialized) return;
+
+        var settings = SettingsService.Settings;
+        try
+        {
+            NativeMethods.Osmium_SetGameTuning(
+                Math.Clamp(settings.GameProfile, 0, 3),
+                settings.GameSmoothPresentation ? 1 : 0,
+                settings.GameCenterRoi ? 1 : 0);
+        }
+        catch (Exception ex)
+        {
+            Logging.Warn($"Failed to apply native game tuning: {ex.Message}");
+        }
+    }
 
     public void ApplyAdvancedTuning()
     {

@@ -4,6 +4,7 @@
 #include "OsmiumProtocol.h"
 #include "HostVideoProgress.h"
 
+#include <array>
 #include <atomic>
 #include <memory>
 #include <span>
@@ -32,6 +33,9 @@ namespace osmium
         std::vector<uint8_t> data;
         bool isKeyFrame = false;
         proto::VideoCodecId codecId = proto::VideoCodecId::H264;
+        uint32_t encodedBytes = 0;
+        float averageQp = -1.0f; // Reported by the encoder in its codec-specific scale.
+        int motionPermille = -1; // Normalized luma change for CPU input. Negative if unavailable.
 
         void SetPayload(const AVPacket& packet, bool retain)
         {
@@ -101,6 +105,7 @@ namespace osmium
         {
             m_ExcludedEncoders = previous.m_ExcludedEncoders;
             m_QsvCompatibility = previous.m_QsvCompatibility;
+            m_QsvRoiRejected = previous.m_QsvRoiRejected;
         }
 
         bool EncodeFrame(
@@ -173,8 +178,11 @@ namespace osmium
         };
 
         bool TryOpenCandidate(const EncoderCandidate& cand, int fps, int bitrateKbps, bool wantHdr, bool wantYuv444,
-                              const EncoderGpuTarget* gpuTarget, bool allowHardwareFrames, bool compatMode = false);
+                              const EncoderGpuTarget* gpuTarget, bool allowHardwareFrames, bool compatMode = false,
+                              bool useGameOptions = true);
         bool PrepareHardwareFrame(ID3D11Texture2D* yuv420Texture);
+        int SampleFrameMotion();
+        bool ApplyCenterRoi(AVFrame& frame);
         bool EnsureSwsContext(AVPixelFormat srcFmt);
         bool FillYuvFromRgb10Pq(const uint8_t* rgb10, int srcStride);
 
@@ -198,6 +206,18 @@ namespace osmium
         int m_LastCodecError = 0;
         int64_t m_Pts = 0;
         uint64_t m_ConvertedPixelRevision = 0;
+        static constexpr int MotionColumns = 16;
+        static constexpr int MotionRows = 9;
+        struct FrameMotion
+        {
+            int64_t pts = AV_NOPTS_VALUE;
+            int permille = -1;
+        };
+        std::array<uint16_t, MotionColumns * MotionRows> m_PreviousLuma{};
+        std::array<FrameMotion, 16> m_FrameMotion{};
+        bool m_HavePreviousLuma = false;
+        int m_PreparedMotionPermille = -1;
+        int m_GameMode = 0;
         std::vector<int> m_HdrColumns;
         std::vector<int> m_HdrRows;
 
@@ -209,6 +229,7 @@ namespace osmium
         proto::VideoCodecId m_CodecId = proto::VideoCodecId::H264;
         bool m_IsHardware = false;
         bool m_IsNvenc = false;
+        bool m_UseCbr = false;
         bool m_SkippedStalledNvenc = false;
         HostVideoProgress m_Progress;
         uint64_t m_LastSubmitUs = 0;
@@ -226,6 +247,7 @@ namespace osmium
         int64_t m_PendingForcedPts = -1;
         bool m_RuntimeBitrate = false;
         bool m_QsvCompatibility = false;
+        bool m_QsvRoiRejected = false;
         std::atomic<bool> m_UsingQsv{false};
         std::atomic<bool> m_ForceIdr{true};
         std::vector<uint8_t> m_CachedParamSets;

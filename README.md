@@ -8,6 +8,8 @@
 ![Stars](https://img.shields.io/github/stars/OsmiumRemote/Osmium?style=flat&color=yellow)
 ![Downloads](https://img.shields.io/github/downloads/OsmiumRemote/Osmium/total?style=flat&color=blue)
 
+This branch contains Osmium Game. See the [game edition guide](README-Game.md) for setup and builds. Download links below refer to upstream releases.
+
 ### Supports 4K, up to 240FPS, HDR, and P2P direct connection! An open-source, permanently free low-latency remote desktop assistance and game streaming software
 
 **If you find this project helpful, please consider giving it a Star to support ongoing development.**

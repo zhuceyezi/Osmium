@@ -2,6 +2,7 @@
 #include "HostDisplaySettings.h"
 #include "HostDisplayMirror.h"
 #include "AdvancedTuning.h"
+#include "GameTuning.h"
 #include "HostSystemAgent.h"
 #include "DriverSetupHelper.h"
 #include "VideoStreamLimits.h"
@@ -24,6 +25,23 @@ namespace osmium
 
     namespace
     {
+        uint64_t CaptureTimestampUs(LARGE_INTEGER sourceTime, uint64_t acquiredUs)
+        {
+            if (sourceTime.QuadPart <= 0) return acquiredUs;
+            static const auto frequency = []
+            {
+                LARGE_INTEGER value{};
+                QueryPerformanceFrequency(&value);
+                return value.QuadPart;
+            }();
+            LARGE_INTEGER current{};
+            if (!frequency || !QueryPerformanceCounter(&current) || current.QuadPart <= sourceTime.QuadPart)
+                return acquiredUs;
+            const auto ageUs = static_cast<uint64_t>(
+                (current.QuadPart - sourceTime.QuadPart) * (1000000.0 / frequency));
+            return ageUs < acquiredUs ? acquiredUs - ageUs : acquiredUs;
+        }
+
         const char* kHdrTonemapVsSource = R"(
 float4 main(uint vid : SV_VertexID) : SV_POSITION {
     float2 pos[4] = {
@@ -724,6 +742,10 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         m_DuplicationDisplayMode = {};
         m_HasLastFrame = false;
         m_StagingTex.Reset();
+        ResetGameReadback();
+        m_GameReadbackUnavailable = false;
+        m_LastGameCaptureUs = 0;
+        m_HdrSourceUs = 0;
         m_HdrReadbackQueuedUs = 0;
         m_Yuv420 = {};
         m_DxgiPointerSeen = false;
@@ -1379,6 +1401,141 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         return true;
     }
 
+    bool HostCapture::HasGameReadback() const
+    {
+        return std::any_of(m_GameReadback.begin(), m_GameReadback.end(),
+            [](const GameReadbackSlot& slot) { return slot.sequence != 0; });
+    }
+
+    void HostCapture::ResetGameReadback()
+    {
+        m_GameReadback = {};
+        m_GameDeferredTexture.Reset();
+        m_GameDeferredCaptureUs = 0;
+    }
+
+    bool HostCapture::QueueGameReadback(ID3D11Texture2D* source, bool yuv420, bool pq)
+    {
+        if (!m_GameReadbackActive || m_GameReadbackUnavailable) return false;
+        D3D11_TEXTURE2D_DESC desc{};
+        source->GetDesc(&desc);
+        if (desc.Width != m_GameReadbackDesc.Width || desc.Height != m_GameReadbackDesc.Height ||
+            desc.Format != m_GameReadbackDesc.Format || yuv420 != m_GameReadbackYuv420 ||
+            pq != m_GameReadbackPq)
+        {
+            ResetGameReadback();
+            m_GameReadbackDesc = desc;
+            m_GameReadbackYuv420 = yuv420;
+            m_GameReadbackPq = pq;
+        }
+        const auto slot = std::find_if(m_GameReadback.begin(), m_GameReadback.end(),
+            [](const GameReadbackSlot& item) { return item.sequence == 0; });
+        if (slot != m_GameReadback.end())
+        {
+            if (!slot->texture && FAILED(CreateReadbackTexture(m_Device.Get(), desc.Width, desc.Height,
+                desc.Format, slot->texture.GetAddressOf())))
+            {
+                ResetGameReadback();
+                m_GameReadbackUnavailable = true;
+                return false;
+            }
+            m_Context->CopyResource(slot->texture.Get(), source);
+            slot->sequence = ++m_GameReadbackSequence;
+            slot->captureUs = m_GameCaptureUs;
+            slot->queuedUs = NowMicros();
+            m_GameDeferredCaptureUs = 0;
+            // A headless capture context has no Present to submit its copy.
+            m_Context->Flush();
+        }
+        else
+        {
+            // Preserve the latest change when the desktop stops presenting
+            // while every staging slot is still owned by the GPU.
+            if (!m_GameDeferredTexture)
+            {
+                D3D11_TEXTURE2D_DESC deferred = desc;
+                deferred.Usage = D3D11_USAGE_DEFAULT;
+                deferred.BindFlags = deferred.CPUAccessFlags = deferred.MiscFlags = 0;
+                if (FAILED(m_Device->CreateTexture2D(&deferred, nullptr, m_GameDeferredTexture.GetAddressOf())))
+                {
+                    ResetGameReadback();
+                    m_GameReadbackUnavailable = true;
+                    return false;
+                }
+            }
+            m_Context->CopyResource(m_GameDeferredTexture.Get(), source);
+            m_GameDeferredCaptureUs = m_GameCaptureUs;
+            m_Context->Flush();
+        }
+        m_GameReadbackSubmitted = true;
+        return true;
+    }
+
+    bool HostCapture::ReadGameFrame(bool justSubmitted)
+    {
+        if (!m_GameReadbackActive || m_GameReadbackUnavailable) return false;
+        const auto& desc = m_GameReadbackDesc;
+        const auto rowBytes = static_cast<size_t>(desc.Width) *
+            (m_GameReadbackYuv420 ? (desc.Format == DXGI_FORMAT_P010 ? 2 : 1) : 4);
+        const auto rows = static_cast<size_t>(desc.Height) +
+            (m_GameReadbackYuv420 ? desc.Height / 2 : 0);
+        const uint64_t retryUntilUs = justSubmitted ? NowMicros() + 400 : 0;
+        uint64_t before = m_GameReadbackSequence + 1;
+        for (;;)
+        {
+            GameReadbackSlot* latest = nullptr;
+            for (auto& slot : m_GameReadback)
+                if (slot.sequence && slot.sequence < before && (!latest || slot.sequence > latest->sequence))
+                    latest = &slot;
+            if (!latest)
+            {
+                if (!HasGameReadback() || !retryUntilUs || NowMicros() >= retryUntilUs) return false;
+                YieldProcessor();
+                before = m_GameReadbackSequence + 1;
+                continue;
+            }
+
+            const auto hr = MapStagingPixels(latest->texture.Get(), rowBytes, rows, D3D11_MAP_FLAG_DO_NOT_WAIT);
+            if (hr == DXGI_ERROR_WAS_STILL_DRAWING && NowMicros() - latest->queuedUs < 300000)
+            {
+                before = latest->sequence;
+                continue;
+            }
+            if (FAILED(hr))
+            {
+                OSM_LOG_WARN("Game capture staging readback unavailable (hr=0x%08X)", hr);
+                ResetGameReadback();
+                m_GameReadbackUnavailable = true;
+                // The last desktop update may have been in the discarded ring. Force the
+                // existing missing-frame recovery to reacquire it, even on a static desktop.
+                m_HasLastFrame = false;
+                return false;
+            }
+
+            m_LastGameCaptureUs = latest->captureUs;
+            const auto sequence = latest->sequence;
+            for (auto& slot : m_GameReadback)
+                if (slot.sequence <= sequence) slot.sequence = 0;
+            if (m_GameDeferredCaptureUs)
+            {
+                m_Context->CopyResource(latest->texture.Get(), m_GameDeferredTexture.Get());
+                latest->sequence = ++m_GameReadbackSequence;
+                latest->captureUs = m_GameDeferredCaptureUs;
+                latest->queuedUs = NowMicros();
+                m_GameDeferredCaptureUs = 0;
+                m_Context->Flush();
+            }
+            ++m_LastFrameRevision;
+            m_LastFrameIsHdr10Pq = m_GameReadbackPq;
+            m_LastFrameIsYuv420 = m_GameReadbackYuv420;
+            m_LastFrameInGpu = false;
+            m_LastFrameWidth = static_cast<int>(desc.Width);
+            m_LastFrameHeight = static_cast<int>(desc.Height);
+            m_HasLastFrame = true;
+            return true;
+        }
+    }
+
     bool HostCapture::IsHdrCaptureFormat(DXGI_FORMAT format) const
     {
         return format == DXGI_FORMAT_R16G16B16A16_FLOAT ||
@@ -1464,6 +1621,8 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         m_DxgiPointerShapeBytes = 0;
         m_DxgiPointerHandle = nullptr;
         m_Yuv420.readbackPending = m_Yuv420.readbackHasUnflushed = false;
+        ResetGameReadback();
+        m_GameReadbackUnavailable = false;
         m_HdrReadbackQueuedUs = 0;
         m_InitialHdrTimeouts = m_TimeoutsSinceFrame = 0;
         return true;
@@ -2240,6 +2399,13 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         if (!BlitYuv420()) return false;
         if (!keepOnGpu)
         {
+            if (m_GameReadbackActive)
+            {
+                m_GameCaptureUs = NowMicros();
+                if (QueueGameReadback(yuv420.output.Get(), true, yuv420.IsP010())) return ReadGameFrame(true);
+            }
+            if (!yuv420.readback && FAILED(CreateReadbackTexture(m_Device.Get(), yuv420.outputWidth,
+                yuv420.outputHeight, yuv420.outputFormat, yuv420.readback.GetAddressOf()))) return false;
             yuv420.readbackPending = false;
             yuv420.readbackHasUnflushed = false;
             m_Context->CopyResource(yuv420.readback.Get(), yuv420.output.Get());
@@ -2249,6 +2415,7 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
                 return false;
             }
         }
+        if (m_GameReadbackActive) m_LastGameCaptureUs = NowMicros();
         ++m_LastFrameRevision;
         return true;
     }
@@ -2294,6 +2461,7 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         if (BlitYuv420())
         {
             if (keepOnGpu) return true;
+            if (QueueGameReadback(yuv420.output.Get(), true, yuv420.IsP010())) return true;
             const size_t rows = static_cast<size_t>(yuv420.outputHeight) * 3 / 2;
             const size_t rowBytes = yuv420.RowBytes();
             if (!yuv420.readback && SUCCEEDED(CreateReadbackTexture(m_Device.Get(), yuv420.outputWidth,
@@ -2352,7 +2520,7 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
 
     bool HostCapture::ReadStagingPixels(ID3D11Texture2D* texture, size_t rowBytes, size_t rows)
     {
-        if (!m_BoundReadback && !m_ConsecutiveDuplFailures && !m_MissingFrameSinceMs)
+        if (!m_GameReadbackActive && !m_BoundReadback && !m_ConsecutiveDuplFailures && !m_MissingFrameSinceMs)
             return SUCCEEDED(MapStagingPixels(texture, rowBytes, rows, 0));
         const auto startUs = NowMicros();
         auto hr = MapStagingPixels(texture, rowBytes, rows, D3D11_MAP_FLAG_DO_NOT_WAIT);
@@ -2363,7 +2531,7 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
             do
             {
                 const auto elapsedUs = NowMicros() - startUs;
-                if (elapsedUs >= (m_BoundReadback ? 32000ULL : 200000ULL))
+                if (elapsedUs >= (m_GameReadbackActive || m_BoundReadback ? 32000ULL : 200000ULL))
                 {
                     m_ReadbackTimedOut = true;
                     OSM_LOG_WARN("GPU readback timeout after %lluus (generation=%llu)", elapsedUs, m_DuplicationGeneration);
@@ -2412,7 +2580,10 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         if (!m_HasTonemapSource) return false;
         if (wantYuv420 && CaptureYuv420(m_TonemapRtTex.Get(), keepOnGpu, captureCursor))
         {
+            if (m_GameReadbackSubmitted) return true;
+            if (HasGameReadback()) ResetGameReadback();
             ++m_LastFrameRevision;
+            m_LastGameCaptureUs = m_GameCaptureUs;
             m_LastFrameIsHdr10Pq = true;
             m_LastFrameIsYuv420 = true;
             m_LastFrameInGpu = keepOnGpu;
@@ -2422,8 +2593,10 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
             return true;
         }
 
+        if (QueueGameReadback(m_TonemapRtTex.Get(), false, true)) return true;
         if (!StageRgbTexture(m_TonemapRtTex.Get())) return false;
         m_HdrReadbackQueuedUs = NowMicros();
+        m_HdrSourceUs = m_GameCaptureUs;
         m_Context->Flush();
         return true;
     }
@@ -2446,6 +2619,7 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         if (FAILED(hr)) return hr;
 
         ++m_LastFrameRevision;
+        m_LastGameCaptureUs = m_HdrSourceUs;
         m_LastFrameIsHdr10Pq = true;
         m_LastFrameIsYuv420 = false;
         m_LastFrameInGpu = false;
@@ -2546,6 +2720,16 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         const bool captureCursor = m_CaptureCursor.load(std::memory_order_relaxed);
         m_ReadbackTimedOut = false;
         const auto privacyActive = [&] { return privacyScreenActive && privacyScreenActive->load(); };
+        const bool gameMode = game::Mode() != 0;
+        const bool gameReadbackActive = gameMode && !pairDeadlineMs && !privacyActive();
+        if (gameReadbackActive != m_GameReadbackActive || captureCursor != m_GameReadbackCursor)
+        {
+            ResetGameReadback();
+            if (gameReadbackActive != m_GameReadbackActive) m_GameReadbackUnavailable = false;
+            m_GameReadbackActive = gameReadbackActive;
+            m_GameReadbackCursor = captureCursor;
+        }
+        m_GameReadbackSubmitted = false;
         const auto captureGdi = [&](bool refreshBounds)
         {
             // Only the duplication path is used while the excluded overlay is visible.
@@ -2563,7 +2747,11 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
             const auto elapsedUs = NowMicros() - startUs;
             m_DiagGdiUs += elapsedUs;
             m_DiagMaxGdiUs = std::max(m_DiagMaxGdiUs, elapsedUs);
-            if (ok) ++m_DiagGdiFrames;
+            if (ok)
+            {
+                ++m_DiagGdiFrames;
+                if (gameMode && !useInitial) outFrame.captureTimeUs = NowMicros();
+            }
             else ++m_DiagGdiErrors;
             return ok;
         };
@@ -2608,6 +2796,7 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         outFrame.isHdr10Pq = false;
         outFrame.isYuv420 = false;
         outFrame.yuv420Texture.Reset();
+        m_GameCaptureUs = outFrame.captureTimeUs;
         if (CaptureSecureDesktop(outFrame, captureCursor))
         {
             return true;
@@ -2682,6 +2871,15 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         const bool wantYuv420 = m_Yuv420Format == (wantPq ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12) &&
             m_Yuv420Width > 0 && m_Yuv420Height > 0 && (m_Yuv420Width % 2 == 0) && (m_Yuv420Height % 2 == 0);
         const bool wantGpuFrame = wantYuv420 && m_EncoderDevice && m_EncoderDevice == m_Device.Get();
+        if (HasGameReadback() &&
+            (m_GameReadbackPq != wantPq || (m_GameReadbackYuv420 &&
+                (!wantYuv420 || wantGpuFrame ||
+                 m_GameReadbackDesc.Width != static_cast<UINT>(m_Yuv420Width) ||
+                 m_GameReadbackDesc.Height != static_cast<UINT>(m_Yuv420Height)))))
+        {
+            ResetGameReadback();
+        }
+        bool newGameFrame = ReadGameFrame();
         const auto hasUsableCache = [&]
         {
             return m_HasLastFrame && m_LastFrameIsHdr10Pq == wantPq && (!m_LastFrameInGpu || wantGpuFrame) &&
@@ -2701,6 +2899,7 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
             }
             // A cached desktop can still have a new cursor. Propagate that change
             // to the encoder even when WGC/DXGI reported no new desktop pixels.
+            updated = updated || newGameFrame;
             if (m_LastFrameIsYuv420 && !updated)
             {
                 updated = RefreshCachedYuv420Cursor(m_LastFrameInGpu, captureCursor);
@@ -2726,8 +2925,11 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
             outFrame.isHdr10Pq = m_LastFrameIsHdr10Pq;
             outFrame.isYuv420 = m_LastFrameIsYuv420;
             if (newHdrFrame && outFrame.isHdr10Pq && !outFrame.isYuv420) outFrame.captureTimeUs = hdrCaptureUs;
+            // Repeat frames carry the sampling time for the audio sync clock.
+            if (gameMode && updated && m_LastGameCaptureUs) outFrame.captureTimeUs = m_LastGameCaptureUs;
             CursorOverlay overlay{};
             if (captureCursor && !m_LastFrameIsYuv420) OverlayCursor(outFrame, overlay);
+            if (gameMode && overlay != m_LastOverlay) outFrame.captureTimeUs = NowMicros();
             outFrame.updated = updated || overlay != m_LastOverlay;
             m_LastOverlay = overlay;
             if (outFrame.updated) m_TimeoutsSinceFrame = 0;
@@ -2764,7 +2966,8 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         // Before the first DXGI pointer event we poll GDI for cursor motion.
         if (captureCursor && !m_DxgiPointerSeen && hasUsableCache())
             waitMs = std::min(waitMs, std::max(initialWaitMs - 2, 1));
-        if (newHdrFrame || m_MonitorCapture.Active()) waitMs = 0;
+        if (newHdrFrame || newGameFrame || m_MonitorCapture.Active()) waitMs = 0;
+        else if (HasGameReadback()) waitMs = std::min(waitMs, 2);
         else if (!m_HasLastFrame && m_MissingFrameSinceMs) waitMs = std::min(waitMs, 2);
         m_DiagLastWaitMs = waitMs;
 
@@ -2834,9 +3037,18 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
             }
 
             // A pointer-only update can reuse the desktop unless a previous readback failed.
-            if (frameInfo.LastPresentTime.QuadPart == 0 && hasUsableCache() && m_ConsecutiveDuplFailures == 0)
+            if (frameInfo.LastPresentTime.QuadPart == 0 &&
+                (hasUsableCache() || HasGameReadback()) && m_ConsecutiveDuplFailures == 0)
             {
                 ++m_DiagPointerOnly;
+                newGameFrame = ReadGameFrame() || newGameFrame;
+                if (!hasUsableCache())
+                {
+                    desktopRes.Reset();
+                    ReleaseDuplicationFrame();
+                    ++pointerOnlyDrains;
+                    continue;
+                }
                 if (captureCursor || newHdrFrame || (m_LastFrameIsYuv420 && m_Yuv420.hasDrawnCursor))
                 {
                     m_TimeoutsSinceFrame = 0;
@@ -2880,6 +3092,8 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
                 m_MonitorCapture.Stop();
                 m_NextMonitorCaptureMs = NowMillis() + 30000;
                 m_HasLastFrame = false;
+                ResetGameReadback();
+                newGameFrame = false;
                 m_Yuv420.readbackPending = m_Yuv420.readbackHasUnflushed = false;
             }
             else if (status == S_OK)
@@ -2897,11 +3111,16 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
             OSM_LOG_INFO("DXGI desktop resumed, releasing Windows Graphics Capture");
             m_MonitorCapture.Stop();
             m_HasLastFrame = false;
+            ResetGameReadback();
+            newGameFrame = false;
             m_Yuv420.readbackPending = m_Yuv420.readbackHasUnflushed = false;
         }
 
         if (hr == DXGI_ERROR_WAIT_TIMEOUT)
         {
+            newGameFrame = ReadGameFrame() || newGameFrame;
+            if (newGameFrame && hasUsableCache()) return copyCachedFrame(true);
+            if (HasGameReadback()) return hasUsableCache() && copyCachedFrame(false);
             if (hasUsableCache())
             {
                 if (m_LastFrameIsYuv420 && !m_LastFrameInGpu)
@@ -2932,6 +3151,7 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
                         {
                             m_LastFramePixels = outFrame.pixels;
                             outFrame.pixelRevision = ++m_LastFrameRevision;
+                            m_LastGameCaptureUs = outFrame.captureTimeUs;
                         }
                         return true;
                     }
@@ -2945,9 +3165,15 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
                 source->GetDesc(&desc);
                 if (wantPq && IsHdrCaptureFormat(desc.Format))
                 {
-                    return m_HdrReadbackQueuedUs == 0 &&
-                        CaptureHdrFrame(source.Get(), desc, wantYuv420, wantGpuFrame, captureCursor) &&
-                        m_HdrReadbackQueuedUs == 0 && copyCachedFrame(true);
+                    if (m_HdrReadbackQueuedUs != 0) return false;
+                    if (m_LastGameCaptureUs) m_GameCaptureUs = m_LastGameCaptureUs;
+                    if (!CaptureHdrFrame(source.Get(), desc, wantYuv420, wantGpuFrame, captureCursor)) return false;
+                    if (m_GameReadbackSubmitted)
+                    {
+                        newGameFrame = ReadGameFrame(true);
+                        return hasUsableCache() && copyCachedFrame(newGameFrame);
+                    }
+                    return m_HdrReadbackQueuedUs == 0 && copyCachedFrame(true);
                 }
                 if (!wantPq && IsHdrCaptureFormat(desc.Format) && ConvertAcquiredTexture(source.Get(), desc, false) &&
                     ReadStagingPixels(m_StagingTex.Get(), static_cast<size_t>(m_Width) * 4, m_Height))
@@ -3004,6 +3230,7 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         }
 
         HostVideoProgress::Scope pixels(m_Progress, "dxgi-pixels");
+        if (gameMode) m_GameCaptureUs = CaptureTimestampUs(frameInfo.LastPresentTime, NowMicros());
         bool mapSucceeded = false;
         ComPtr<ID3D11Texture2D> acquiredTex;
         if (SUCCEEDED(desktopRes.As(&acquiredTex)))
@@ -3041,6 +3268,11 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
                 if (!CaptureHdrFrame(acquiredTex.Get(), acqDesc, wantYuv420, wantGpuFrame, captureCursor)) return false;
                 m_ConsecutiveDuplFailures = 0;
                 if (frameInfo.LastPresentTime.QuadPart != 0) ++m_DiagNewFrames;
+                if (m_GameReadbackSubmitted)
+                {
+                    newGameFrame = ReadGameFrame(true) || newGameFrame;
+                    return hasUsableCache() && copyCachedFrame(newGameFrame);
+                }
                 const bool hdrFrameReady = m_HdrReadbackQueuedUs == 0;
                 return hasUsableCache() && copyCachedFrame(hdrFrameReady || newHdrFrame);
             }
@@ -3073,30 +3305,43 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
                             outputYuv420 = true;
                             mapSucceeded = true;
                         }
-                    else if (!m_ReadbackTimedOut)
+                        else if (!m_ReadbackTimedOut)
                         {
-                            copied = StageRgbTexture(converted);
+                            copied = QueueGameReadback(converted, false, false) || StageRgbTexture(converted);
                         }
                     }
                 }
                 else
                 {
-                    copied = ConvertAcquiredTexture(acquiredTex.Get(), acqDesc, false);
+                    copied = ConvertAcquiredTexture(acquiredTex.Get(), acqDesc, false, false) &&
+                        (QueueGameReadback(m_TonemapRtTex.Get(), false, false) || StageRgbTexture(m_TonemapRtTex.Get()));
                     m_HasTonemapSource = copied;
                 }
             }
             else if (bgra && !m_ReadbackTimedOut)
             {
-                copied = StageRgbTexture(acquiredTex.Get());
+                copied = QueueGameReadback(acquiredTex.Get(), false, false) || StageRgbTexture(acquiredTex.Get());
             }
 
+            if (m_GameReadbackSubmitted)
+            {
+                m_ConsecutiveDuplFailures = 0;
+                m_GdiFallbackUntilMs = 0;
+                ++m_DiagNewFrames;
+                if (m_Mirror && !outputYuv420 && !privacyActive() && !m_OnSecureDesktop.load(std::memory_order_relaxed))
+                    m_Mirror->Present(m_Context.Get(), acquiredTex.Get(), m_DeviceName, m_GameCaptureUs);
+                newGameFrame = ReadGameFrame(true) || newGameFrame;
+                return hasUsableCache() && copyCachedFrame(newGameFrame);
+            }
             if (copied)
             {
                 mapSucceeded = ReadStagingPixels(m_StagingTex.Get(), static_cast<size_t>(m_Width) * 4, m_Height);
             }
             if (mapSucceeded)
             {
+                if (HasGameReadback()) ResetGameReadback();
                 ++m_LastFrameRevision;
+                m_LastGameCaptureUs = m_GameCaptureUs;
                 if (m_Mirror && !outputYuv420 && !privacyActive() && !m_OnSecureDesktop.load(std::memory_order_relaxed))
                     m_Mirror->Present(m_Context.Get(), acquiredTex.Get(), m_DeviceName, m_LastFrameRevision);
                 m_LastFrameIsHdr10Pq = false;
@@ -3284,6 +3529,8 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
             if (secure != m_OnSecureDesktop)
             {
                 m_HasLastFrame = false;
+                ResetGameReadback();
+                m_LastGameCaptureUs = 0;
                 m_SecureFrame.clear();
                 m_LastSecureFrameMs = 0;
                 m_SecureCaptureFailureLogged = false;

@@ -152,7 +152,8 @@ namespace osmium
         }
 
         bool SelectNext(std::deque<Frame>& queue, std::uint64_t nowMs, std::uint32_t& dropped, Frame& outFrame,
-                        std::uint64_t reorderGraceMs = kVideoReorderGraceMs)
+                        std::uint64_t reorderGraceMs = kVideoReorderGraceMs,
+                        std::size_t maxOrderedBacklog = kVideoMaxOrderedBacklog)
         {
             if (queue.empty()) return false;
 
@@ -174,7 +175,7 @@ namespace osmium
                 waitingForKeyframe = true;
             }
 
-            if (waitingForKeyframe || queue.size() > kVideoMaxOrderedBacklog)
+            if (waitingForKeyframe || queue.size() > maxOrderedBacklog)
             {
                 auto key = std::find_if(queue.rbegin(), queue.rend(),
                     [](const Frame& queued) { return queued.isKeyFrame; });

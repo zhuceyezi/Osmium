@@ -546,7 +546,7 @@
                                         </StackPanel>
                                     </controls:SettingsRowCard>
 
-                                    <Border Style="{StaticResource OsmiumHorizontalDividerStyle}" />
+                                    <Border x:Name="HostSystemServiceDivider" Style="{StaticResource OsmiumHorizontalDividerStyle}" />
 
                                     <controls:SettingsRowCard x:Name="RowHostSystemService" IsGrouped="True"
                                                               Glyph="&#xF6C5;">
@@ -843,6 +843,31 @@
                             <ComboBox x:Name="DisplayModeCombo" Style="{StaticResource OsmiumRowComboBoxStyle}"
                                       SelectionChanged="ClientCombo_Changed" />
                         </controls:SettingsRowCard>
+
+                        <Border Style="{StaticResource OsmiumGroupedCardContainerStyle}">
+                            <StackPanel>
+                                <controls:SettingsRowCard x:Name="RowGameProfile" IsGrouped="True" Glyph="&#xE7FC;">
+                                    <ComboBox x:Name="GameProfileCombo" Style="{StaticResource OsmiumRowComboBoxStyle}"
+                                              Width="195" SelectionChanged="GameProfileCombo_SelectionChanged" />
+                                </controls:SettingsRowCard>
+
+                                <Border Style="{StaticResource OsmiumHorizontalDividerStyle}" />
+
+                                <controls:SettingsRowCard x:Name="RowGameSmoothPresentation" IsGrouped="True" ShowIcon="False">
+                                    <ToggleSwitch x:Name="GameSmoothPresentationSwitch"
+                                                  Style="{StaticResource OsmiumCompactToggleStyle}"
+                                                  Toggled="GameOptions_Toggled" />
+                                </controls:SettingsRowCard>
+
+                                <Border Style="{StaticResource OsmiumHorizontalDividerStyle}" />
+
+                                <controls:SettingsRowCard x:Name="RowGameCenterRoi" IsGrouped="True" ShowIcon="False">
+                                    <ToggleSwitch x:Name="GameCenterRoiSwitch"
+                                                  Style="{StaticResource OsmiumCompactToggleStyle}"
+                                                  Toggled="GameOptions_Toggled" />
+                                </controls:SettingsRowCard>
+                            </StackPanel>
+                        </Border>
 
                         <Border Style="{StaticResource OsmiumGroupedCardContainerStyle}">
                             <StackPanel>

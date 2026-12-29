@@ -246,6 +246,7 @@ namespace osmium
         void StartKcp();
         void StopKcp();
         void KcpPumpLoop();
+        void WakeKcpPump();
 
         SOCKET m_Sock4 = INVALID_SOCKET;
         SOCKET m_Sock6 = INVALID_SOCKET;
@@ -425,7 +426,10 @@ namespace osmium
         std::atomic<bool> m_KcpActive{false};
         std::atomic<uint8_t> m_PeerCaps{0};
         std::mutex m_KcpMutex;
+        std::mutex m_KcpAuxMutex;
+        std::mutex m_KcpDeliveredMutex;
         std::condition_variable m_KcpPumpCv;
+        bool m_KcpPumpSignaled = false;
         bool m_KcpStop = false;
         std::unique_ptr<kcp::KcpSession> m_KcpCtrl;
         std::unique_ptr<kcp::KcpSession> m_KcpAux;

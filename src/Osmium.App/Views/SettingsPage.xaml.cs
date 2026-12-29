@@ -585,7 +585,11 @@ public sealed partial class SettingsPage : Page
 
         VsyncSwitch.IsOn = s.EnableVsync;
         FramePacingSwitch.IsOn = s.EnableFramePacing;
-        FramePacingSwitch.IsEnabled = s.EnableVsync;
+        s.GameProfile = Math.Clamp(s.GameProfile, 0, 3);
+        SelectByTag(GameProfileCombo, s.GameProfile.ToString());
+        GameSmoothPresentationSwitch.IsOn = s.GameSmoothPresentation;
+        GameCenterRoiSwitch.IsOn = s.GameCenterRoi;
+        UpdateGameControlsEnabled(s);
         EnableHdrSwitch.IsOn = s.EnableHdr;
         EnableYuv444Switch.IsOn = s.EnableYuv444;
         PerfOverlaySwitch.IsOn = s.ShowPerformanceOverlay;
@@ -863,7 +867,19 @@ public sealed partial class SettingsPage : Page
         RowWindowMode.Title = LocalizationService.GetString("Set_WindowMode");
         RowDisplayMode.Title = LocalizationService.GetString("Set_DisplayMode");
         RowDisplayMode.Description = LocalizationService.GetString("Set_DisplayModeDesc");
+        RowGameProfile.Title = LocalizationService.GetString("Adv_GameProfile");
+        RowGameProfile.Description = LocalizationService.GetString("Adv_GameProfileDesc");
+        RowGameSmoothPresentation.Title = LocalizationService.GetString("Adv_GameSmoothPresentation");
+        RowGameSmoothPresentation.Description = LocalizationService.GetString("Adv_GameSmoothPresentationDesc");
+        RowGameCenterRoi.Title = LocalizationService.GetString("Adv_GameCenterRoi");
+        RowGameCenterRoi.Description = LocalizationService.GetString("Adv_GameCenterRoiDesc");
+        LocalizationService.SetComboItems(GameProfileCombo,
+            ("Adv_GameOriginal", "0"),
+            ("Adv_GameCompetitive", "1"),
+            ("Adv_GameBalanced", "2"),
+            ("Adv_GameQuality", "3"));
         RowVsync.Title = LocalizationService.GetString("Set_Vsync");
+        RowVsync.Description = LocalizationService.GetString("Adv_GameLegacySyncDesc");
         RowFramePacing.Title = LocalizationService.GetString("Set_FramePacing");
         RowFramePacing.Description = LocalizationService.GetString("Set_FramePacingDesc");
         RowClientCodec.Title = LocalizationService.GetString("Set_Codec");

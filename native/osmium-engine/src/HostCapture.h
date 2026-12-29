@@ -161,6 +161,10 @@ namespace osmium
         bool ConvertAcquiredTexture(ID3D11Texture2D* srcTex, const D3D11_TEXTURE2D_DESC& srcDesc, bool outputPqHdr,
                                     bool copyToStaging = true, ID3D11RenderTargetView* target = nullptr);
         bool StageRgbTexture(ID3D11Texture2D* source);
+        bool QueueGameReadback(ID3D11Texture2D* source, bool yuv420, bool pq);
+        bool ReadGameFrame(bool justSubmitted = false);
+        bool HasGameReadback() const;
+        void ResetGameReadback();
         bool CaptureHdrFrame(ID3D11Texture2D* source, const D3D11_TEXTURE2D_DESC& desc,
                              bool wantYuv420, bool keepOnGpu, bool captureCursor);
         HRESULT ReadPendingHdrFrame();
@@ -270,6 +274,27 @@ namespace osmium
         bool m_DuplicationFrameHeld = false;
         HRESULT m_ReleaseFrameResult = S_OK;
         Microsoft::WRL::ComPtr<ID3D11Texture2D> m_StagingTex;
+        struct GameReadbackSlot
+        {
+            Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+            uint64_t sequence = 0;
+            uint64_t captureUs = 0;
+            uint64_t queuedUs = 0;
+        };
+        std::array<GameReadbackSlot, 3> m_GameReadback{};
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> m_GameDeferredTexture;
+        uint64_t m_GameDeferredCaptureUs = 0;
+        D3D11_TEXTURE2D_DESC m_GameReadbackDesc{};
+        uint64_t m_GameReadbackSequence = 0;
+        uint64_t m_GameCaptureUs = 0;
+        uint64_t m_LastGameCaptureUs = 0;
+        uint64_t m_HdrSourceUs = 0;
+        bool m_GameReadbackActive = false;
+        bool m_GameReadbackSubmitted = false;
+        bool m_GameReadbackUnavailable = false;
+        bool m_GameReadbackYuv420 = false;
+        bool m_GameReadbackPq = false;
+        bool m_GameReadbackCursor = false;
         uint64_t m_HdrReadbackQueuedUs = 0;
 
         Microsoft::WRL::ComPtr<ID3D11Texture2D> m_SrcCopyTex;

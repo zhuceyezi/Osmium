@@ -644,6 +644,13 @@
   <data name="Session_OsdPacketLossSimpleFmt" xml:space="preserve"><value>丢包率: {0}% - 丢帧{1}</value></data>
   <data name="Session_OsdPacketLossDetailedFmt" xml:space="preserve"><value>丢包率: {0}% - {1}/{2} - 丢帧{3}</value></data>
   <data name="Session_OsdDecodeFmt" xml:space="preserve"><value>解码延迟: {0} ms</value></data>
+  <data name="Session_OsdFrameTimeFmt" xml:space="preserve"><value>帧时间 p95 / p99 · {0:F1} / {1:F1} ms</value></data>
+  <data name="Session_OsdLowFpsFmt" xml:space="preserve"><value>1% 低帧率 · {0}</value></data>
+  <data name="Session_OsdDecodeQueueFmt" xml:space="preserve"><value>解码队列 · {0:F1} ms / {1} 帧</value></data>
+  <data name="Session_OsdPresentFmt" xml:space="preserve"><value>呈现等待 · {0:F1} ms / 累计跳绘 {1} 帧</value></data>
+  <data name="Session_OsdHostCaptureEncodeFmt" xml:space="preserve"><value>主机采集 / 编码 · {0:F1} / {1:F1} ms · QP {2}</value></data>
+  <data name="Session_OsdHostSendFmt" xml:space="preserve"><value>主机发送排队 / 发送 · {0:F1} / {1:F1} ms</value></data>
+  <data name="Session_DbgLineGameFpsPathFmt" xml:space="preserve"><value>帧率          : 请求{0} / 被控目标{1} / 接收{2} FPS - 被控{3} / 主控{4} Hz - 平滑呈现{5}</value></data>
   <data name="Session_OsdCodecFmt" xml:space="preserve"><value>编解码: {0} / {1} - {2} {3}</value></data>
   <data name="Session_OsdMouseVirtual" xml:space="preserve"><value>被控端鼠标</value></data>
   <data name="Session_OsdMouseSmartVirtual" xml:space="preserve"><value>智能虚拟</value></data>
@@ -1398,6 +1405,17 @@
   <data name="Adv_PresentFollowVsync" xml:space="preserve"><value>跟随垂直同步</value></data>
   <data name="Adv_PresentImmediate" xml:space="preserve"><value>立即呈现</value></data>
   <data name="Adv_PresentForceVsync" xml:space="preserve"><value>强制垂直同步</value></data>
+  <data name="Adv_GameProfile" xml:space="preserve"><value>游戏串流档位</value></data>
+  <data name="Adv_GameProfileDesc" xml:space="preserve"><value>本机作为主控或被控时均生效，重连后完整应用。编码预设需使用 NVENC。</value></data>
+  <data name="Adv_GameOriginal" xml:space="preserve"><value>原版</value></data>
+  <data name="Adv_GameCompetitive" xml:space="preserve"><value>电竞</value></data>
+  <data name="Adv_GameBalanced" xml:space="preserve"><value>均衡</value></data>
+  <data name="Adv_GameQuality" xml:space="preserve"><value>画质</value></data>
+  <data name="Adv_GameSmoothPresentation" xml:space="preserve"><value>平滑呈现</value></data>
+  <data name="Adv_GameSmoothPresentationDesc" xml:space="preserve"><value>同步显示器刷新，减轻画面撕裂，可能增加延迟。</value></data>
+  <data name="Adv_GameCenterRoi" xml:space="preserve"><value>优先保留画面中央细节</value></data>
+  <data name="Adv_GameCenterRoiDesc" xml:space="preserve"><value>优先为画面中央分配编码细节，需使用 Intel QSV 的 H.264 或 HEVC 编码。</value></data>
+  <data name="Adv_GameLegacySyncDesc" xml:space="preserve"><value>选用原版档位时可调整。</value></data>
   <data name="Adv_SwDecodeThreads" xml:space="preserve"><value>软件解码线程数</value></data>
   <data name="Adv_HostGpuZeroCopy" xml:space="preserve"><value>被控端GPU零拷贝编码</value></data>
   <data name="Adv_HostFecMode" xml:space="preserve"><value>被控端视频FEC</value></data>

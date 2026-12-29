@@ -149,6 +149,19 @@ typedef struct OsmiumClientStats
     char peerEndpoint[64];
     char localEndpoint[64];
     int32_t linkSilentMs;
+    double frameP95Ms;
+    double frameP99Ms;
+    double onePercentLowFps;
+    double queueDelayMs;
+    double presentMs;
+    double hostCaptureMs;
+    double hostEncodeMs;
+    double hostSendQueueMs;
+    double hostSendMs;
+    double hostQp;
+    uint32_t queueDepth;
+    uint32_t skippedRenders;
+    uint32_t gameTelemetryFlags;
 } OsmiumClientStats;
 
 typedef struct OsmiumHostStats
@@ -351,6 +364,7 @@ OSMIUM_API int32_t Osmium_ResolveRelayProbeIpv4Route(
 
 OSMIUM_API void Osmium_SetNatPunchConservative(int32_t enabled);
 OSMIUM_API void Osmium_SetAdvancedTuning(const OsmiumAdvancedTuning* tuning);
+OSMIUM_API void Osmium_SetGameTuning(int32_t profile, int32_t smooth, int32_t centerRoi);
 
 
 // enabled: 0 = off, 1 = all paths, 2 = direct standby only.
