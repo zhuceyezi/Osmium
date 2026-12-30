@@ -1900,6 +1900,12 @@ namespace osmium
         }
         const int sweepBudget = natpunch::SweepPortsForAttempt(plan, attempt);
         const bool hasPlanWork = natpunch::HasPunchPlanWork(plan, sweepBudget);
+        // A restricted cone can finish the first group before a symmetric
+        // peer has brought its sockets up. Keep the 1.3.1 foreground order
+        // for this pairing. The per-attempt limits and validation stay intact.
+        const bool useClassicOrder = !m_BackgroundProbe && localRole == proto::PeerRole::Host &&
+            plan.mode == natpunch::PunchMode::SymToCone_ConeSide && peerNat == natpunch::NatKind::SymHard &&
+            m_LocalNat.filtering == natpunch::NatFiltering::PortRestricted;
         // Avoid building the IPv4 port list before the first direct probes.
         auto prepareSweep = [&]()
         {
@@ -1914,7 +1920,9 @@ namespace osmium
                     m_SweepHintIp != peerPublicIp || m_SweepHintPort1 != h1 || m_SweepHintPort2 != h2;
                 if (needFreshSweep)
                 {
-                    m_PortSweep = std::make_unique<natpunch::PortSweep>(h1, h2, plan, peerNat, m_BackgroundProbe);
+                    m_PortSweep = useClassicOrder
+                        ? std::make_unique<natpunch::PortSweep>(h1, h2)
+                        : std::make_unique<natpunch::PortSweep>(h1, h2, plan, peerNat, m_BackgroundProbe);
                     m_SweepHintIp = peerPublicIp;
                     m_SweepHintPort1 = h1;
                     m_SweepHintPort2 = h2;
@@ -2008,6 +2016,10 @@ namespace osmium
         int txFailCount = 0;
         int lastTxErr = 0;
         int lastRxErr = 0;
+        unsigned ipv4Received = 0;
+        unsigned ipv4Handshake = 0;
+        unsigned ipv4WrongSession = 0;
+        unsigned ipv4WrongRole = 0;
         natpunch::IPv6PunchStats v6;
         std::vector<uint16_t> sweepBatch;
         std::vector<SOCKET> punchSocks;
@@ -2498,6 +2510,7 @@ namespace osmium
                             canaryMissed = 0;
                             continue;
                         }
+                        if (from.ss_family == AF_INET) ++ipv4Received;
                         if (n < 24 || memcmp(buf, proto::kMagic, 4) != 0 || buf[4] != proto::kVersion)
                         {
                             continue;
@@ -2507,10 +2520,19 @@ namespace osmium
                         const uint64_t rxNow = NowMillis();
 
 
-                        if ((type == proto::WireMsgType::Punch || type == proto::WireMsgType::PunchAck) &&
-                            memcmp(buf + 8, m_SessionToken, 16) == 0 &&
-                            buf[6] == expectedPeerRole)
+                        if (type == proto::WireMsgType::Punch || type == proto::WireMsgType::PunchAck)
                         {
+                            if (from.ss_family == AF_INET) ++ipv4Handshake;
+                            if (memcmp(buf + 8, m_SessionToken, 16) != 0)
+                            {
+                                if (from.ss_family == AF_INET) ++ipv4WrongSession;
+                                continue;
+                            }
+                            if (buf[6] != expectedPeerRole)
+                            {
+                                if (from.ss_family == AF_INET) ++ipv4WrongRole;
+                                continue;
+                            }
                             if (IsOnLinkIPv6Peer(from)) continue;
                             int tier = ClassifySockAddrTier(from);
                             for (const auto& c : peerCandidates)
@@ -2657,6 +2679,13 @@ namespace osmium
             CloseExtraSockets();
             if (m_ProbeCancelled.load()) return false;
             const std::string peerTypeSummary = SummarizeCandidateTypes(peerCandidates);
+            if (!m_BackgroundProbe)
+            {
+                OSM_LOG_INFO("IPv4 direct handshake (attempt=%d classicOrder=%d syncMs=%d datagrams=%u "
+                             "handshakes=%u wrongSession=%u wrongRole=%u)",
+                             attempt, useClassicOrder ? 1 : 0, syncDelayMs, ipv4Received, ipv4Handshake,
+                             ipv4WrongSession, ipv4WrongRole);
+            }
             const size_t sweepSockMul = (plan.mode == natpunch::PunchMode::SymToCone_ConeSide)
                                             ? 1U
                                             : (std::max<size_t>)(punchSocks.size(), 1U);
