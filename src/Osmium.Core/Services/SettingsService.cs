@@ -36,10 +36,10 @@ public sealed partial class SettingsService
     internal static string GetLocalApplicationDirectory() =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Osmium");
 
-    private static void PrepareAleafyDataDirectory(string path, bool forManagement)
+    private static DirectoryInfo? PrepareAleafyDataDirectory(string path, bool forManagement)
     {
         using var identity = WindowsIdentity.GetCurrent();
-        if (identity.IsSystem) return;
+        if (identity.IsSystem) return null;
         var owner = identity.User ?? throw new IOException("The Windows user SID is unavailable.");
         var directory = new DirectoryInfo(path);
 
@@ -49,20 +49,29 @@ public sealed partial class SettingsService
                 throw new IOException($"Osmium Aleafy data path traverses a reparse point: {parent.FullName}");
         }
 
-        if (!directory.Exists && !forManagement)
+        if (!directory.Exists)
         {
-            var security = new DirectorySecurity();
-            security.SetOwner(owner);
-            directory.Create(security);
+            if (forManagement) return null;
+            var initialSecurity = new DirectorySecurity();
+            initialSecurity.SetOwner(owner);
+            ApplyAleafyProfileRules(initialSecurity, owner);
+            directory.Create(initialSecurity);
+            directory.Refresh();
         }
 
-        if (!directory.Exists) return;
-        if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
-            !owner.Equals(directory.GetAccessControl(AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier))))
+        if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            throw new IOException($"Osmium Aleafy data directory is a reparse point: {path}");
+
+        var security = directory.GetAccessControl(AccessControlSections.Owner);
+        if (!owner.Equals(security.GetOwner(typeof(SecurityIdentifier))))
             throw new UnauthorizedAccessException($"Osmium Aleafy data directory is not owned by the current user: {path}");
 
-        if (forManagement) return;
-        var marker = Path.Combine(path, ".game-profile-migrated");
+        return directory;
+    }
+
+    private static void MigrateAleafyDataDirectory(DirectoryInfo directory)
+    {
+        var marker = Path.Combine(directory.FullName, ".game-profile-migrated");
         if (File.Exists(marker)) return;
 
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -71,6 +80,21 @@ public sealed partial class SettingsService
             previous.Parent is { } previousInstall && !previousInstall.Attributes.HasFlag(FileAttributes.ReparsePoint))
             CopyPreviousProfile(previous, directory);
         using var migration = File.Open(marker, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read);
+    }
+
+    private static void ApplyAleafyProfileRules(DirectorySecurity security, SecurityIdentifier owner)
+    {
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        SecurityIdentifier[] identities =
+        [
+            owner,
+            new(WellKnownSidType.LocalSystemSid, null),
+            new(WellKnownSidType.BuiltinAdministratorsSid, null)
+        ];
+        foreach (var identity in identities)
+            security.AddAccessRule(new FileSystemAccessRule(identity, FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None,
+                AccessControlType.Allow));
     }
 
     private static void CopyPreviousProfile(DirectoryInfo previous, DirectoryInfo destination)
@@ -148,7 +172,8 @@ public sealed partial class SettingsService
         else
         {
             _dataDir = GetDefaultDataDirectory();
-            if (IsAleafy) PrepareAleafyDataDirectory(_dataDir, forManagement);
+            if (IsAleafy && PrepareAleafyDataDirectory(_dataDir, forManagement) is { } directory && !forManagement)
+                MigrateAleafyDataDirectory(directory);
         }
 
         if (!forManagement) Directory.CreateDirectory(_dataDir);
