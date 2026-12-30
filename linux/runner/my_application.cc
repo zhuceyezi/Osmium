@@ -17,7 +17,7 @@
 #endif
 
 #if defined(OSMIUM_LINUX_GAME)
-static constexpr char kDisplayName[] = "Osmium Game";
+static constexpr char kDisplayName[] = "Osmium Aleafy";
 #else
 static constexpr char kDisplayName[] = "Osmium";
 #endif

@@ -2,7 +2,7 @@
 pkgname=osmium-game
 pkgver=${OSMIUM_GAME_VERSION:-1.4.1.znver4}
 pkgrel=${OSMIUM_GAME_RELEASE:-1}
-pkgdesc="Osmium remote desktop with low-latency game streaming (AMD Zen 4, znver4)"
+pkgdesc="Osmium Aleafy remote desktop with low-latency game streaming (AMD Zen 4, znver4)"
 arch=('x86_64')
 url='https://github.com/zhuceyezi/Osmium'
 license=('Apache-2.0')
@@ -25,7 +25,7 @@ package() {
                   lib/libosmium_h3.so lib/libosmium_linux_engine.so \
                   lib/libflutter_secure_storage_linux_plugin.so; do
     if [[ ! -s "$bundle/$required" ]]; then
-      error "Incomplete Osmium Game release bundle, missing $required"
+      error "Incomplete Osmium Aleafy release bundle, missing $required"
       return 1
     fi
   done

@@ -429,6 +429,7 @@
     }
   },
   "checkForUpdates": "Check for updates",
+  "aleafyPacmanUpdate": "Update from the aleafy repository with sudo pacman -Syu osmium-game.",
   "checkRemoteAccessAgain": "Check remote access again",
   "checkTheSignInDetailsBeforeConfirming": "Check the sign-in details before confirming",
   "checking": "Checking…",

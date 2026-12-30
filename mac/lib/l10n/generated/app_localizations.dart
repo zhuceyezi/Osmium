@@ -592,6 +592,12 @@ abstract class AppLocalizations {
   /// **'After each session'**
   String get afterEachSession;
 
+  /// No description provided for @aleafyPacmanUpdate.
+  ///
+  /// In en, this message translates to:
+  /// **'Update from the aleafy repository with sudo pacman -Syu osmium-game.'**
+  String get aleafyPacmanUpdate;
+
   /// No description provided for @allComputers.
   ///
   /// In en, this message translates to:

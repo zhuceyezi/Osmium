@@ -83,7 +83,7 @@ class _OsmiumMacAppState extends ConsumerState<OsmiumMacApp>
           )
         : null;
     return MacosApp(
-      title: 'Osmium',
+      title: osmiumAppDisplayName,
       debugShowCheckedModeBanner: false,
       theme: OsmiumMacTheme.light(accentSeed: accentSeed),
       darkTheme: OsmiumMacTheme.dark(accentSeed: accentSeed),

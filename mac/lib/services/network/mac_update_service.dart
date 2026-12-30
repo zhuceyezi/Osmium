@@ -98,6 +98,45 @@ class MacUpdate {
     }
   }
 
+  static Future<String?> checkAleafy(
+    int installedPkgrel,
+    LocalProxyPolicy proxy,
+  ) async {
+    final client = proxy.createClient()
+      ..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final endpoint = Uri.https(
+        'raw.githubusercontent.com',
+        '/zhuceyezi/Osmium/game/aleafy-release.json',
+      );
+      final manifest = await client
+          .getUrl(endpoint)
+          .then(_readManifest)
+          .timeout(const Duration(seconds: 8));
+      return aleafyVersionFromManifest(manifest, installedPkgrel);
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static String? aleafyVersionFromManifest(
+    Object? manifest,
+    int installedPkgrel,
+  ) {
+    if (manifest is! Map ||
+        manifest['version'] is! String ||
+        manifest['linux_pkgrel'] is! int) {
+      throw const FormatException('Invalid Aleafy release manifest');
+    }
+    final version = manifest['version'] as String;
+    final pkgrel = manifest['linux_pkgrel'] as int;
+    if (!RegExp(r'^[0-9]+\.[0-9]+\.[0-9]+$').hasMatch(version) ||
+        pkgrel < 1) {
+      throw const FormatException('Invalid Aleafy Linux version');
+    }
+    return pkgrel > installedPkgrel ? '$version-$pkgrel' : null;
+  }
+
   static Future<MacUpdate?> _check(
     HttpClient client,
     String installed, {
@@ -126,9 +165,13 @@ class MacUpdate {
       },
     );
     final request = await client.getUrl(endpoint);
+    request.headers.set('X-Client-Version', OsmiumConstants.protocolVersion);
+    return fromManifest(await _readManifest(request), installed, linux: linux);
+  }
+
+  static Future<Object?> _readManifest(HttpClientRequest request) async {
     request.followRedirects = false;
     request.headers.set(HttpHeaders.acceptHeader, 'application/json');
-    request.headers.set('X-Client-Version', OsmiumConstants.protocolVersion);
     final response = await request.close();
     if (response.statusCode != HttpStatus.ok) {
       throw const HttpException('Update check failed');
@@ -140,10 +183,6 @@ class MacUpdate {
       }
       bytes.addAll(chunk);
     }
-    return fromManifest(
-      jsonDecode(utf8.decode(bytes)),
-      installed,
-      linux: linux,
-    );
+    return jsonDecode(utf8.decode(bytes));
   }
 }

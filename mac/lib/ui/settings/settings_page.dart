@@ -107,6 +107,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   late final AppLifecycleListener _lifecycle;
   bool _changingDesktopOption = false;
   bool _changingSystemService = false;
+  static const _aleafyPkgrel = int.fromEnvironment('OSMIUM_GAME_RELEASE');
   bool _checkingUpdate = false;
   bool _choosingPrivacyWallpaper = false;
   final _deviceActionsInFlight = <String>{};
@@ -2570,6 +2571,24 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     if (app.host.controllerName != null) return;
     setState(() => _checkingUpdate = true);
     try {
+      if (isLinuxGame) {
+        final version = await MacUpdate.checkAleafy(
+          _aleafyPkgrel,
+          app.signaling.proxy,
+        );
+        if (!mounted || app.host.controllerName != null) return;
+        if (version == null) {
+          OsmiumToast.show(context, appStrings.upToDate);
+        } else {
+          await showOsmiumAlert(
+            context,
+            title: appStrings.newVersionAvailable(version),
+            message: context.l10n.aleafyPacmanUpdate,
+          );
+        }
+        return;
+      }
+
       final installed = await _version;
       if (installed == null) throw StateError('Missing installed version');
       final update = await MacUpdate.check(
@@ -2613,6 +2632,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     String displayVersion(String? installed) {
       if (installed == null) return '';
       final version = installed.split('+').first;
+      if (isLinuxGame && _aleafyPkgrel > 0) {
+        final shortVersion = version.split('.').take(3).join('.');
+        return 'Version $shortVersion-$_aleafyPkgrel';
+      }
       final display = RegExp(r'^\d+\.\d+\.\d+$').hasMatch(version)
           ? '$version.0'
           : version;
@@ -2631,7 +2654,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ),
             const SizedBox(height: 12),
             OsmiumText(
-              'OsmiumRemote',
+              isLinuxGame ? osmiumAppDisplayName : 'OsmiumRemote',
               style: theme.typography.largeTitle.copyWith(
                 fontSize: 28,
                 fontWeight: FontWeight.w600,
@@ -2666,7 +2689,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             trailing: OsmiumButton(
               secondary: true,
               onPressed: _checkingUpdate ? null : _checkForUpdate,
-              child: OsmiumText(_checkingUpdate ? context.l10n.checking : context.l10n.checkForUpdates),
+              child: OsmiumText(
+                _checkingUpdate && !isLinuxGame
+                    ? context.l10n.checking
+                    : context.l10n.checkForUpdates,
+              ),
             ),
           ),
         ],
@@ -2675,10 +2702,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         children: [
           _Row(
             icon: CupertinoIcons.chevron_left_slash_chevron_right,
-            title: 'Osmium',
+            title: osmiumAppDisplayName,
             trailing: _Link(
-              'OsmiumRemote/Osmium',
-              onTap: () => open('https://github.com/OsmiumRemote/Osmium'),
+              isLinuxGame ? 'zhuceyezi/Osmium' : 'OsmiumRemote/Osmium',
+              onTap: () => open(
+                isLinuxGame
+                    ? 'https://github.com/zhuceyezi/Osmium/tree/game'
+                    : 'https://github.com/OsmiumRemote/Osmium',
+              ),
             ),
           ),
           _Row(

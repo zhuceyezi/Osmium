@@ -845,6 +845,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get afterEachSession => '每次会话结束后刷新';
 
   @override
+  String get aleafyPacmanUpdate =>
+      '请运行 sudo pacman -Syu osmium-game，从 aleafy 软件源更新。';
+
+  @override
   String get allComputers => '全部计算机';
 
   @override

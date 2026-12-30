@@ -852,6 +852,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get afterEachSession => 'After each session';
 
   @override
+  String get aleafyPacmanUpdate =>
+      'Update from the aleafy repository with sudo pacman -Syu osmium-game.';
+
+  @override
   String get allComputers => 'All Computers';
 
   @override

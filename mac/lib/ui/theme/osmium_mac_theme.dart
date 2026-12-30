@@ -6,6 +6,7 @@ import 'package:macos_ui/macos_ui.dart';
 import 'osmium_typography.dart';
 
 const isLinuxGame = bool.fromEnvironment('OSMIUM_LINUX_GAME');
+const osmiumAppDisplayName = isLinuxGame ? 'Osmium Aleafy' : 'Osmium';
 
 /// Osmium brand tokens on top of the macos_ui theme. Shared by every page so
 /// cards, pills and live numbers look the same everywhere.

@@ -377,6 +377,7 @@
   "changeImage": "更换图片",
   "characterLimit": "最多{max}个字符",
   "checkForUpdates": "检查更新",
+  "aleafyPacmanUpdate": "请运行 sudo pacman -Syu osmium-game，从 aleafy 软件源更新。",
   "checkRemoteAccessAgain": "重新检查远程连接",
   "checkTheSignInDetailsBeforeConfirming": "请先核对登录信息后再确认",
   "checking": "正在检查…",

@@ -893,7 +893,7 @@ class _SidebarBrand extends StatelessWidget {
           ),
           const SizedBox(width: isLinuxGame ? 10 : 8),
           OsmiumText(
-            isLinuxGame ? 'Osmium Game' : 'Osmium',
+            osmiumAppDisplayName,
             style: MacosTheme.of(context).typography.headline.copyWith(
               fontWeight: FontWeight.w600,
               fontSize: isLinuxGame ? 16 : null,

@@ -82,7 +82,8 @@ ln -sfnT -- "$platform/flutter/CMakeLists.txt" "$project/linux/flutter/CMakeList
 
 cd -- "$project"
 if [[ $game == 1 && ( ${1:-} == run || ${1:-} == test || ( ${1:-} == build && ${2:-} == linux ) ) ]]; then
-  set -- "$@" --dart-define=OSMIUM_LINUX_GAME=true
+  set -- "$@" --dart-define=OSMIUM_LINUX_GAME=true \
+    --dart-define=OSMIUM_GAME_RELEASE="${OSMIUM_GAME_RELEASE:-0}"
 fi
 if [[ ${1:-} == build && ${2:-} == linux && ${CI:-} == true ]]; then
   log=$(mktemp "${TMPDIR:-/tmp}/osmium-linux-build.XXXXXXXX")
