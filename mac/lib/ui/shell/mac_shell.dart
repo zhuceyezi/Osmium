@@ -503,7 +503,7 @@ class _MacShellState extends ConsumerState<MacShell>
       );
       final download = update?.download;
       if (update == null ||
-          download == null ||
+          (download == null && !isLinuxGame) ||
           !mounted ||
           _hasSession ||
           app.host.controllerName != null ||
@@ -512,6 +512,14 @@ class _MacShellState extends ConsumerState<MacShell>
       }
       await settings.saveLastAnnouncedUpdate(update.version);
       if (!mounted) return;
+      if (download == null) {
+        await showOsmiumAlert(
+          context,
+          title: appStrings.newVersionAvailable(update.version),
+          message: context.l10n.aleafyPacmanUpdate,
+        );
+        return;
+      }
       final accepted = await showOsmiumConfirm(
         context,
         title: appStrings.newVersionAvailable(update.version),

@@ -11,6 +11,8 @@ class OsmiumConstants {
   static const String defaultSignalingUrl = 'https://api.osmium.org.cn';
   static const String defaultApiBaseUrl = 'https://api.osmium.org.cn';
   static const String protocolVersion = clientVersion;
+  static const isLinuxGame = bool.fromEnvironment('OSMIUM_LINUX_GAME');
+  static const aleafyPkgrel = int.fromEnvironment('OSMIUM_GAME_RELEASE');
   static const String minimumSupportedVersion = minimumClientVersion;
   static String get userAgent =>
       'Osmium-${Platform.isLinux ? 'Linux' : 'Mac'}/$protocolVersion';

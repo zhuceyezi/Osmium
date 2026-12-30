@@ -107,7 +107,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   late final AppLifecycleListener _lifecycle;
   bool _changingDesktopOption = false;
   bool _changingSystemService = false;
-  static const _aleafyPkgrel = int.fromEnvironment('OSMIUM_GAME_RELEASE');
   bool _checkingUpdate = false;
   bool _choosingPrivacyWallpaper = false;
   final _deviceActionsInFlight = <String>{};
@@ -2571,24 +2570,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     if (app.host.controllerName != null) return;
     setState(() => _checkingUpdate = true);
     try {
-      if (isLinuxGame) {
-        final version = await MacUpdate.checkAleafy(
-          _aleafyPkgrel,
-          app.signaling.proxy,
-        );
-        if (!mounted || app.host.controllerName != null) return;
-        if (version == null) {
-          OsmiumToast.show(context, appStrings.upToDate);
-        } else {
-          await showOsmiumAlert(
-            context,
-            title: appStrings.newVersionAvailable(version),
-            message: context.l10n.aleafyPacmanUpdate,
-          );
-        }
-        return;
-      }
-
       final installed = await _version;
       if (installed == null) throw StateError('Missing installed version');
       final update = await MacUpdate.check(
@@ -2603,7 +2584,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         await showOsmiumAlert(
           context,
           title: appStrings.newVersionAvailable(update.version),
-          message: appStrings.noDownloadLinkAvailable,
+          message: isLinuxGame
+              ? context.l10n.aleafyPacmanUpdate
+              : appStrings.noDownloadLinkAvailable,
         );
       } else if (await showOsmiumConfirm(
             context,
@@ -2632,9 +2615,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     String displayVersion(String? installed) {
       if (installed == null) return '';
       final version = installed.split('+').first;
-      if (isLinuxGame && _aleafyPkgrel > 0) {
+      if (isLinuxGame && OsmiumConstants.aleafyPkgrel > 0) {
         final shortVersion = version.split('.').take(3).join('.');
-        return 'Version $shortVersion-$_aleafyPkgrel';
+        return 'Version $shortVersion-${OsmiumConstants.aleafyPkgrel}';
       }
       final display = RegExp(r'^\d+\.\d+\.\d+$').hasMatch(version)
           ? '$version.0'
@@ -2688,7 +2671,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             title: context.l10n.softwareUpdate,
             trailing: OsmiumButton(
               secondary: true,
-              onPressed: _checkingUpdate ? null : _checkForUpdate,
+              onPressed: isLinuxGame || !_checkingUpdate
+                  ? _checkForUpdate
+                  : null,
               child: OsmiumText(
                 _checkingUpdate && !isLinuxGame
                     ? context.l10n.checking

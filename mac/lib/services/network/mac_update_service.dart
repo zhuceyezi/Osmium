@@ -98,27 +98,6 @@ class MacUpdate {
     }
   }
 
-  static Future<String?> checkAleafy(
-    int installedPkgrel,
-    LocalProxyPolicy proxy,
-  ) async {
-    final client = proxy.createClient()
-      ..connectionTimeout = const Duration(seconds: 8);
-    try {
-      final endpoint = Uri.https(
-        'raw.githubusercontent.com',
-        '/zhuceyezi/Osmium/game/aleafy-release.json',
-      );
-      final manifest = await client
-          .getUrl(endpoint)
-          .then(_readManifest)
-          .timeout(const Duration(seconds: 8));
-      return aleafyVersionFromManifest(manifest, installedPkgrel);
-    } finally {
-      client.close(force: true);
-    }
-  }
-
   static String? aleafyVersionFromManifest(
     Object? manifest,
     int installedPkgrel,
@@ -142,6 +121,19 @@ class MacUpdate {
     String installed, {
     String? baseUrl,
   }) async {
+    if (OsmiumConstants.isLinuxGame) {
+      final endpoint = Uri.https(
+        'raw.githubusercontent.com',
+        '/zhuceyezi/Osmium/game/aleafy-release.json',
+      );
+      final manifest = await _readManifest(await client.getUrl(endpoint));
+      final version = aleafyVersionFromManifest(
+        manifest,
+        OsmiumConstants.aleafyPkgrel,
+      );
+      return version == null ? null : MacUpdate(version, '', null);
+    }
+
     var effectiveBase = (baseUrl ?? OsmiumConstants.defaultApiBaseUrl).trim();
     while (effectiveBase.endsWith('/')) {
       effectiveBase = effectiveBase.substring(0, effectiveBase.length - 1);

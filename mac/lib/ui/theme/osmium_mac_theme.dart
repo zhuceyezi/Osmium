@@ -3,9 +3,10 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 import 'package:macos_ui/macos_ui.dart';
 
+import '../../core/constants/osmium_constants.dart';
 import 'osmium_typography.dart';
 
-const isLinuxGame = bool.fromEnvironment('OSMIUM_LINUX_GAME');
+const isLinuxGame = OsmiumConstants.isLinuxGame;
 const osmiumAppDisplayName = isLinuxGame ? 'Osmium Aleafy' : 'Osmium';
 
 /// Osmium brand tokens on top of the macos_ui theme. Shared by every page so
