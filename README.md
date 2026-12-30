@@ -12,6 +12,8 @@
 
 **[Game edition setup and build guide · 游戏版安装与构建说明](README-Game.md)** · Windows x64 installer, Android APKs and Arch Linux packages for Zen 4.
 
+Build locally with `.\build.ps1 all` on Windows or `./build.sh all` on Linux. See the [build guide](README-Game.md#手动编译) for prerequisites and Android signing.
+
 This fork of [OsmiumRemote/Osmium](https://github.com/OsmiumRemote/Osmium) tunes game streaming for lower latency, steadier frame pacing and direct connections. The project overview and download links below refer to the upstream edition.
 
 ### Supports 4K, up to 240FPS, HDR, and P2P direct connection! An open-source, permanently free low-latency remote desktop assistance and game streaming software

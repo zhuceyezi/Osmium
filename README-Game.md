@@ -31,18 +31,29 @@
 
 在会话菜单的 **性能与状态OSD** 中打开显示，详细程度选择 **详细**。帧时间 P95/P99 越低，长帧越少。1% 低帧率在样本足够后显示。跳绘统计表示为追上新画面而暂缓绘制的次数，解码器仍会处理参考帧。主机采集、编码、发送与 QP 需要游戏版主机回传，QP 还取决于编码器支持。
 
-## 从源码构建 Windows x64
+## 手动编译
 
-准备包含 C++ 桌面组件的 Visual Studio、Windows SDK、.NET 10 SDK、Python 3 和 Rust MSVC 工具链。在开发者 PowerShell 中从仓库根目录执行。
+在目标系统安装下方对应的依赖，再用 Git 获取源码。Windows 请克隆到本地磁盘，Linux 请使用支持符号链接的文件系统。
 
-```powershell
-./scripts/setup-ffmpeg.ps1
-msbuild native/osmium-engine/OsmiumEngine.vcxproj /m /p:Configuration=Release /p:Platform=x64
-dotnet build src/Osmium.App/Osmium.App.csproj -c Release -r win-x64 -p:Platform=x64 -p:RuntimeIdentifiers=win-x64 -p:OsmiumWinUIGraphics=false
-./scripts/package-windows-game.ps1 -OutputPath ../Osmium-Aleafy-win-x64.zip
+```sh
+git clone -b game https://github.com/zhuceyezi/Osmium.git
+cd Osmium
 ```
 
-请使用未启动过的干净构建目录。默认同时生成便携 ZIP 和同名的 **-Setup.exe** 安装程序。只需要便携版时加上 **-ZipOnly**。
+| 生成内容 | Windows 开发者 PowerShell | Linux Bash |
+| --- | --- | --- |
+| 本机桌面版（默认） | `.\build.ps1` | `./build.sh` |
+| Android 双架构正式包 | `.\build.ps1 android` | `./build.sh android` |
+| 本机桌面版和 Android 正式包 | `.\build.ps1 all` | `./build.sh all` |
+| Android 双架构调试包 | `.\build.ps1 android --debug-apk` | `./build.sh android --debug-apk` |
+
+两端都需要 Git 和 Python 3.9+。第一次构建会联网下载依赖，Linux 和 Android 会自动初始化 mbedTLS 子模块。追加 `--check` 可先检查命令和签名配置入口。版本读取自 `aleafy-release.json`。成品放在仓库根目录的 `dist/`，重复构建会覆盖同名文件。脚本只做本地构建。Flutter 会重新生成 mac 和 mobile 下的 lib/l10n/generated 本地化文件，构建后 Git 可能显示这些文件有变化。
+
+没有正式证书时可用 `all --debug-apk` 同时生成正式桌面包和调试 APK。调试 APK 使用 Android 调试证书，文件名带 `-debug`，和正式版包名相同，签名不同，无法覆盖安装正式版。
+
+### Windows x64
+
+安装 Visual Studio 的 C++ 桌面组件、Windows SDK、.NET 10 SDK、Python 启动器（`py -3`）和 Rust MSVC 工具链。在 x64 Developer PowerShell 中运行脚本。MSBuild 会准备 FFmpeg。请使用未启动过的干净构建目录。默认生成通用 x64 便携 ZIP 和带驱动的 **-Setup.exe** 安装程序。
 
 制作安装程序需要 Inno Setup 6.7、Visual C++ x64 运行库及 WebView2 Evergreen 引导程序。脚本会查找本机 Inno Setup 和 Visual Studio 的可再发行文件，按需下载微软的 WebView2 引导程序，并验证两个微软文件的签名。可通过以下环境变量指定已有文件。
 
@@ -64,19 +75,9 @@ aleafy 源分发的 x86_64 包面向 AMD Zen 4（`znver4`）。在支持该指�
 
 Linux 版默认启用游戏优化。主机依据往返延迟和丢包调整码率，网络好转后逐步恢复。主控会更早请求缺失的关键帧分片，画面排队时优先显示最新解码帧。Windows 的手动档位和详细性能面板仅在 Windows 版提供。
 
-在 Arch 上从源码打包时，请使用保留符号链接的 Linux 检出目录，准备 Flutter 3.47.9、Rust、Clang、CMake、Ninja、Python 3、base-devel 和 PKGBUILD 中的运行库（FFmpeg 提供音视频库）。从仓库根目录执行。
+Linux 桌面构建需要 Flutter 3.47.9、Rust、Clang（支持 znver4）、CMake、Ninja、pkg-config 和 [PKGBUILD](linux/arch/PKGBUILD) 中各库的开发文件，包括 FFmpeg、GTK 3 和 WebKitGTK 4.1。使用普通用户运行脚本。
 
-```bash
-git submodule update --init --recursive
-export OSMIUM_LINUX_GAME=1
-export OSMIUM_GAME_RELEASE=88
-bash linux/flutter.sh pub get --enforce-lockfile
-bash linux/flutter.sh build linux --release --no-pub
-cd linux/arch
-makepkg --cleanbuild
-```
-
-x86_64 发行构建默认给 C/C++ 和 Rust 组件指定 `znver4`。在其他 CPU 上做功能测试时，先设置 `export OSMIUM_GAME_CPU=generic`，再运行上述两条 Flutter 命令。通用构建保存在单独目录，PKGBUILD 仅读取 Zen 4 构建。
+默认生成 `znver4` 的 `.tar.gz`，解压后运行 `bundle/osmium-game`。在已安装 base-devel 的 Arch Linux 上还会调用 makepkg 生成 pacman 包，签名按本机 makepkg 配置执行。其他 CPU 做功能测试可运行 `./build.sh desktop --generic`，使用独立构建目录，仅生成通用压缩包。
 
 ## Android
 
@@ -84,11 +85,19 @@ x86_64 发行构建默认给 C/C++ 和 Rust 组件指定 `znver4`。在其他 CP
 
 游戏版在收到后续帧时会更早请求缺失的关键帧分片。解码器积压时，仍然解码参考帧，优先把最新画面送到屏幕。
 
-从源码构建前，按上游移动端流程准备 Flutter、Android SDK、NDK 和 Rust，初始化 Git 子模块。正式签名配置放在未跟踪的 `mobile/android/key-game.properties` 中，使用 `storeFile`、`storePassword`、`keyAlias` 和 `keyPassword`。也可以通过 `OSMIUM_GAME_SIGNING_STORE` 和 `OSMIUM_GAME_SIGNING_PASSWORD` 提供别名为 `osmium-game` 的签名密钥，更新时沿用同一证书。
+Windows 和 Linux 都需要 Flutter 3.47.9、JDK 25、Android SDK Platform 36、Build Tools 36.0.0、NDK 28.2.13676358、Android SDK CMake 3.22.1 和 Rust（rustup）。Windows 还需要 `py -3`。设置 `JAVA_HOME` 和 `ANDROID_HOME`，将 Flutter 和 Rust 加入 PATH，接受 Android SDK 许可后安装两个 Rust 目标。
 
-```bash
-cd mobile
-export OSMIUM_GAME_BUILD=true
-flutter pub get --enforce-lockfile
-flutter build apk --release --target-platform=android-arm64,android-x64 --split-per-abi
+```sh
+rustup target add aarch64-linux-android x86_64-linux-android
 ```
+
+正式签名沿用原证书。在本机创建已被 Git 忽略的 `mobile/android/key-game.properties`，填写以下四项。Windows 路径请用正斜杠。密钥库放在仓库外。
+
+```properties
+storeFile=/absolute/path/to/release.p12
+storePassword=替换为密钥库密码
+keyAlias=osmium-game
+keyPassword=替换为密钥密码
+```
+
+也可设置 `OSMIUM_GAME_SIGNING_STORE`（密钥库绝对路径）和 `OSMIUM_GAME_SIGNING_PASSWORD`（两个密码相同时使用），别名固定为 `osmium-game`，优先于配置文件。脚本会用 apksigner 分别验签，再将两个 APK 放入 `dist/`。

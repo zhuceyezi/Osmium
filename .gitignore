@@ -540,3 +540,5 @@ Osmium.Installer/installer/
 
 # Gradle caches inside bundled dependencies
 **/.gradle/
+
+/dist/

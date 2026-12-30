@@ -12,6 +12,8 @@
 
 **[游戏版安装、串流设置与构建说明](README-Game.md)** · Windows x64 安装程序、Android APK 和 Arch Linux Zen 4 包。
 
+[手动编译](README-Game.md#手动编译)时，Windows 运行 `.\build.ps1 all`，Linux 运行 `./build.sh all`，同时生成本机桌面包和 Android 双架构 APK。
+
 本仓库基于 [OsmiumRemote/Osmium](https://github.com/OsmiumRemote/Osmium)，针对游戏串流调整了画面延迟、帧率稳定性和直连。下方保留上游项目的说明及原版下载链接。
 
 ### 支持4K+和最高240FPS及HDR与P2P直连！一款开源、永久免费的低延迟远程桌面协助与游戏串流软件

@@ -16,3 +16,5 @@ mac/macos/packaging/scripts/* text eol=lf
 # The VDD catalog signs the exact LF bytes of its INF.
 native/osmium-vdd/OsmiumVdd.inf text eol=lf
 native/drivers/osmium_vdd/OsmiumVdd.inf text eol=lf
+
+build.sh text eol=lf
