@@ -6,9 +6,17 @@
 
 游戏版沿用上游视频格式。可互连的版本混用时，游戏版主机优化采集、编码和发送，游戏版主控优化补包、解码和显示。原版主控沿用原有的接收策略和性能面板。要在详细 OSD 中查看主机各阶段耗时，两端都需要 Windows 游戏版。
 
-## Windows 便携版
+## Windows x64 安装与升级
 
-解压整个 ZIP，运行 `Osmium.exe`，窗口标题为 **Osmium Game**。保留同目录的 `portable.dat`。便携版使用自己的 `OsmiumData` 目录和设备码，启动时跳过官方自动更新和驱动自动安装，保留原版后台服务。请先用另一台设备连通新设备码，再决定是否退出原版。转发给其他电脑时使用未启动过的原始 ZIP。
+在另一台电脑上直接运行 **Osmium-Game-…-Setup.exe**。安装程序为当前用户创建开始菜单入口和卸载项，桌面快捷方式可选。若缺少 WebView2，安装程序会尝试联网安装，供网页登录和远程终端使用。
+
+安装目录默认为 %LOCALAPPDATA%\Programs\Osmium Game。Game 使用独立的设备码和设置，保留原版服务，跳过原版自动更新和驱动自动安装。先用另一台设备连通 Game 的设备码，再决定是否退出原版。
+
+升级时，从系统托盘退出 Game，直接运行新的安装程序。升级和卸载都会保留安装目录下的 **OsmiumData**，其中含有本机身份和登录信息。向其他人分发时只发送安装程序或原始 ZIP。
+
+**便携版**可解压整个 ZIP 后运行 **Osmium.exe**。保留同目录的 **portable.dat**。便携版与安装版使用各自目录中的设置，首次从便携版切换到安装版会生成新的设备码。请先退出便携版，再启动安装版。
+
+## Windows 游戏串流
 
 打开 **设置 → 画面 → 游戏串流档位**，更改后重新连接。先在相同分辨率、帧率和码率下对比。
 
@@ -34,7 +42,21 @@ dotnet build src/Osmium.App/Osmium.App.csproj -c Release -r win-x64 -p:Platform=
 ./scripts/package-windows-game.ps1 -OutputPath ../Osmium-Game-win-x64.zip
 ```
 
-打包脚本只读取构建输出，生成独立 ZIP。请使用空白构建目录，避免混入上一次运行的数据。
+请使用未启动过的干净构建目录。默认同时生成便携 ZIP 和同名的 **-Setup.exe** 安装程序。只需要便携版时加上 **-ZipOnly**。
+
+制作安装程序需要 Inno Setup 6.7、Visual C++ x64 运行库及 WebView2 Evergreen 引导程序。脚本会查找本机 Inno Setup 和 Visual Studio 的可再发行文件，按需下载微软的 WebView2 引导程序，并验证两个微软文件的签名。可通过以下环境变量指定已有文件。
+
+| 环境变量 | 指向的文件 |
+| --- | --- |
+| OSMIUM_ISCC | Inno Setup 的 ISCC.exe |
+| OSMIUM_VCRUNTIME_X64 | Visual C++ 可再发行目录中的 x64 vcruntime140.dll |
+| OSMIUM_WEBVIEW2_SETUP | MicrosoftEdgeWebview2Setup.exe |
+
+如果已有干净的 Game 便携包，可单独运行打包脚本。
+
+~~~powershell
+./scripts/new-windows-game-installer.ps1 -ArchivePath ../Osmium-Game-win-x64.zip
+~~~
 
 ## Arch Linux x86_64
 

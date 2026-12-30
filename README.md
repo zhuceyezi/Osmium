@@ -1,6 +1,6 @@
 <div align="center">
   <img src="https://raw.githubusercontent.com/OsmiumRemote/Osmium/master/assets/osmium_logo.svg" alt="Osmium Logo" width="128" />
-  <h1><a href="https://github.com/OsmiumRemote/Osmium">Osmium</a></h1>
+  <h1><a href="https://github.com/zhuceyezi/Osmium">Osmium Game</a></h1>
 </div>
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20Android%20%7C%20Web-brightgreen)
@@ -8,7 +8,9 @@
 ![Stars](https://img.shields.io/github/stars/OsmiumRemote/Osmium?style=flat&color=yellow)
 ![Downloads](https://img.shields.io/github/downloads/OsmiumRemote/Osmium/total?style=flat&color=blue)
 
-This branch contains Osmium Game. See the [game edition guide](README-Game.md) for setup and builds. Download links below refer to upstream releases.
+**[Game edition setup and build guide · 游戏版安装与构建说明](README-Game.md)** · Windows x64 installer, Android APKs and Arch Linux packages for Zen 4.
+
+This fork of [OsmiumRemote/Osmium](https://github.com/OsmiumRemote/Osmium) tunes game streaming for lower latency, steadier frame pacing and direct connections. The project overview and download links below refer to the upstream edition.
 
 ### Supports 4K, up to 240FPS, HDR, and P2P direct connection! An open-source, permanently free low-latency remote desktop assistance and game streaming software
 

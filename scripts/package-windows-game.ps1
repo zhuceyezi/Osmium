@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)] [string] $OutputPath,
-    [string] $AppDirectory = "$PSScriptRoot/../src/Osmium.App/bin/x64/Release/net10.0-windows10.0.26100.0/win-x64"
+    [string] $AppDirectory = "$PSScriptRoot/../src/Osmium.App/bin/x64/Release/net10.0-windows10.0.26100.0/win-x64",
+    [switch] $ZipOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -10,6 +11,9 @@ $app = (Resolve-Path -LiteralPath $AppDirectory).Path.TrimEnd('\', '/')
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
 if ($destination.StartsWith("$app\", [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Choose an output location outside the application directory.'
+}
+if ([IO.Path]::GetExtension($destination) -ne '.zip') {
+    throw 'The output path must end in .zip. The installer will be saved alongside it.'
 }
 foreach ($file in 'Osmium.exe','Osmium.dll','Osmium.Core.dll','OsmiumEngine.dll','osmium_h3.dll',
         'SDL3.dll','avcodec-62.dll','avutil-60.dll','swscale-9.dll','swresample-6.dll','Osmium.pri') {
@@ -26,7 +30,7 @@ try {
     }
     foreach ($file in Get-ChildItem -LiteralPath $app -File -Recurse) {
         $name = $file.FullName.Substring($app.Length + 1)
-        if ($file.Extension -in '.pdb', '.lib', '.exp', '.xml', '.log', '.dmp') { continue }
+        if ($file.Extension -in '.pdb', '.lib', '.exp', '.xml', '.log', '.dmp', '.pfx', '.p12', '.jks', '.keystore', '.key') { continue }
         if ($name -match '^(portable\.dat$|updater[\\/]|osmium-update.*\.json$)') { continue }
         Add-GamePackageFile $file.FullName $name
     }
@@ -43,3 +47,6 @@ finally {
     $archive.Dispose()
 }
 Get-Item -LiteralPath $destination
+if (!$ZipOnly) {
+    & "$PSScriptRoot/new-windows-game-installer.ps1" -ArchivePath $destination
+}

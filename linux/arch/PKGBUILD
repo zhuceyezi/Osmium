@@ -4,7 +4,7 @@ pkgver=${OSMIUM_GAME_VERSION:-1.4.1.znver4}
 pkgrel=${OSMIUM_GAME_RELEASE:-1}
 pkgdesc="Osmium remote desktop with low-latency game streaming (AMD Zen 4, znver4)"
 arch=('x86_64')
-url='https://github.com/OsmiumRemote/Osmium'
+url='https://github.com/zhuceyezi/Osmium'
 license=('Apache-2.0')
 depends=(
   'at-spi2-core' 'bash' 'cairo' 'fontconfig' 'glib2' 'glibc' 'gtk3' 'hicolor-icon-theme'

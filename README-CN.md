@@ -1,6 +1,6 @@
 <div align="center">
   <img src="https://raw.githubusercontent.com/OsmiumRemote/Osmium/master/assets/osmium_logo.svg" alt="Osmium Logo" width="128" />
-  <h1><a href="https://github.com/OsmiumRemote/Osmium">Osmium</a></h1>
+  <h1><a href="https://github.com/zhuceyezi/Osmium">Osmium Game</a></h1>
 </div>
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20Android%20%7C%20Web-brightgreen)
@@ -8,7 +8,9 @@
 ![Stars](https://img.shields.io/github/stars/OsmiumRemote/Osmium?style=flat&color=yellow)
 ![Downloads](https://img.shields.io/github/downloads/OsmiumRemote/Osmium/total?style=flat&color=blue)
 
-本分支为 Osmium Game。请先看[游戏版使用和构建说明](README-Game.md)。下方的下载链接指向上游发行版。
+**[游戏版安装、串流设置与构建说明](README-Game.md)** · Windows x64 安装程序、Android APK 和 Arch Linux Zen 4 包。
+
+本仓库基于 [OsmiumRemote/Osmium](https://github.com/OsmiumRemote/Osmium)，针对游戏串流调整了画面延迟、帧率稳定性和直连。下方保留上游项目的说明及原版下载链接。
 
 ### 支持4K+和最高240FPS及HDR与P2P直连！一款开源、永久免费的低延迟远程桌面协助与游戏串流软件
 
