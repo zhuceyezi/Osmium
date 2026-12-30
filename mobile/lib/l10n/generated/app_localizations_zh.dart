@@ -1357,8 +1357,8 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String updateAvailableTitle(Object version) {
-    return 'Osmium $version 已发布';
+  String updateAvailableTitle(Object appName, Object version) {
+    return '$appName $version 已发布';
   }
 
   @override

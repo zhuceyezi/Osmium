@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:osmium_network/cloud_providers.dart';
 
+import 'package:osmium_mobile/core/constants/osmium_constants.dart';
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
+import 'package:osmium_mobile/core/mobile_platform.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
 import 'package:osmium_mobile/ui/shared/app_background.dart';
 import 'package:osmium_mobile/services/engine/platform_bridge.dart';
@@ -22,8 +24,13 @@ class AboutPage extends StatefulWidget {
 }
 
 class _AboutPageState extends State<AboutPage> {
-  static const _repoPath = 'OsmiumRemote/Osmium';
-  static const _repoUrl = 'https://github.com/$_repoPath';
+  String get _repoPath => isAleafyAndroid
+      ? OsmiumConstants.aleafyRepository
+      : 'OsmiumRemote/Osmium';
+  String get _repoUrl => 'https://github.com/$_repoPath';
+  String get _sourceUrl => isAleafyAndroid
+      ? '$_repoUrl/tree/game'
+      : _repoUrl;
   static const _contributorCount = 5;
   static final _github = Dio(
     BaseOptions(
@@ -97,7 +104,7 @@ class _AboutPageState extends State<AboutPage> {
                   children: [
                     const Center(child: OsmiumLogoAnimation(size: 132)),
                     Text(
-                      l10n.appTitle,
+                      context.appTitle,
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontFamily: OsmiumTheme.fontFamily,
@@ -114,7 +121,7 @@ class _AboutPageState extends State<AboutPage> {
                             title: l10n.aboutGithubRepository,
                             subtitle: 'github.com/$_repoPath',
                             icon: Icons.source_outlined,
-                            onTap: () => _openLink(_repoUrl),
+                            onTap: () => _openLink(_sourceUrl),
                           ),
                           const MobileDivider(),
                           FutureBuilder<List<String>>(
@@ -177,7 +184,7 @@ class _AboutPageState extends State<AboutPage> {
                                 icon: Icons.gavel_rounded,
                                 onTap: () => showLicensePage(
                                   context: context,
-                                  applicationName: l10n.appTitle,
+                                  applicationName: context.appTitle,
                                   applicationVersion: buildInfo?.version,
                                 ),
                               ),

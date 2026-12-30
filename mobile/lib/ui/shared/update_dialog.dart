@@ -14,7 +14,7 @@ Future<bool> showMobileUpdateDialog(
 ) async {
   final result = await showMiuixModalDialog<bool>(
     context: context,
-    title: context.l10n.updateAvailableTitle(update.version),
+    title: context.l10n.updateAvailableTitle(context.appTitle, update.version),
     contentBuilder: (ctx) {
       final theme = MiuixTheme.of(ctx);
       final notes = update.notes.isEmpty

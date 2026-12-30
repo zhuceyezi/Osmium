@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'package:osmium_mobile/core/mobile_platform.dart';
 import 'package:osmium_mobile/l10n/generated/app_localizations.dart';
 
 export 'package:osmium_mobile/l10n/generated/app_localizations.dart';
@@ -6,6 +7,8 @@ export 'package:osmium_mobile/l10n/generated/app_localizations.dart';
 /// `context.l10n.someKey` for widgets and other `BuildContext` owners.
 extension OsmiumL10nContext on BuildContext {
   AppLocalizations get l10n => AppLocalizations.of(this);
+
+  String get appTitle => isAleafyAndroid ? 'Osmium Aleafy' : l10n.appTitle;
 }
 
 /// Locale-aware text for code that runs without a [BuildContext]

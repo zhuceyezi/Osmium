@@ -1429,7 +1429,7 @@ class _UnloggedDevicesCard extends StatelessWidget {
           ),
           const SizedBox(height: 14),
           Text(
-            context.l10n.appTitle,
+            context.appTitle,
             textAlign: TextAlign.center,
             style: TextStyle(
               fontFamily: OsmiumTheme.fontFamily,

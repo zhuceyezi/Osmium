@@ -1147,7 +1147,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                       ),
                                       const SizedBox(width: 12),
                                       Text(
-                                        context.l10n.appTitle,
+                                        context.appTitle,
                                         style: TextStyle(
                                           fontFamily: OsmiumTheme.fontFamily,
                                           fontSize: 30,

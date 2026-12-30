@@ -445,7 +445,7 @@
   "back": "Back",
   "launchingName": "Launching {name}",
   "closeCountdown": "Close ({seconds}s)",
-  "updateAvailableTitle": "Osmium {version} is available",
+  "updateAvailableTitle": "{appName} {version} is available",
   "confirmSignInCountdown": "Confirm sign-in ({seconds}s)",
   "extendedDisplayInviteBody": "{device} wants to use this device as a Windows wireless extended display.\n\nScreen: {width} × {height} @ {refreshRate}Hz\nThe virtual display is removed from the PC when the session ends.",
   "extDisplayPresetNative": "Native",

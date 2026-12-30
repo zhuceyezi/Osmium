@@ -1572,8 +1572,8 @@ abstract class AppLocalizations {
   /// No description provided for @updateAvailableTitle.
   ///
   /// In en, this message translates to:
-  /// **'Osmium {version} is available'**
-  String updateAvailableTitle(Object version);
+  /// **'{appName} {version} is available'**
+  String updateAvailableTitle(Object appName, Object version);
 
   /// No description provided for @confirmSignInCountdown.
   ///

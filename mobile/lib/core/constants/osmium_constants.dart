@@ -5,6 +5,7 @@ class OsmiumConstants {
   OsmiumConstants._();
 
   static const String defaultSignalingUrl = 'https://api.osmium.org.cn';
+  static const String aleafyRepository = 'zhuceyezi/Osmium';
   static const String defaultApiBaseUrl = 'https://api.osmium.org.cn';
   static const String protocolVersion = clientVersion;
   static const String minimumSupportedVersion = minimumClientVersion;

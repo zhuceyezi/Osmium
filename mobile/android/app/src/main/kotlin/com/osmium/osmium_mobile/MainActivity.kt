@@ -295,8 +295,13 @@ class MainActivity : FlutterActivity() {
                     result.success(PackageInfoCompat.getLongVersionCode(info))
                 }
                 "getAppBuildInfo" -> {
+                    val version = if (BuildConfig.OSMIUM_ALEAFY) {
+                        "${BuildConfig.VERSION_NAME}+${BuildConfig.VERSION_CODE}"
+                    } else {
+                        BuildConfig.VERSION_NAME
+                    }
                     result.success(mapOf(
-                        "version" to BuildConfig.VERSION_NAME,
+                        "version" to version,
                         "gitCommitHash" to BuildConfig.GIT_COMMIT_HASH
                     ))
                 }

@@ -1375,8 +1375,8 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String updateAvailableTitle(Object version) {
-    return 'Osmium $version is available';
+  String updateAvailableTitle(Object appName, Object version) {
+    return '$appName $version is available';
   }
 
   @override

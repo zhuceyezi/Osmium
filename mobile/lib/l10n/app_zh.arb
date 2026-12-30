@@ -445,7 +445,7 @@
   "back": "返回",
   "launchingName": "正在启动{name}",
   "closeCountdown": "关闭（{seconds}s）",
-  "updateAvailableTitle": "Osmium {version} 已发布",
+  "updateAvailableTitle": "{appName} {version} 已发布",
   "confirmSignInCountdown": "确认登录（{seconds}s）",
   "extendedDisplayInviteBody": "{device}请求将本设备作为 Windows 无线扩展显示器。\n\n屏幕规格：{width} × {height} @ {refreshRate}Hz\n退出连接后，该虚拟显示器将自动从电脑移除。",
   "extDisplayPresetNative": "原生",

@@ -106,7 +106,7 @@ class _OsmiumAppState extends ConsumerState<OsmiumApp> {
 
     return MaterialApp(
       navigatorKey: _navigator,
-      onGenerateTitle: (context) => context.l10n.appTitle,
+      onGenerateTitle: (context) => context.appTitle,
       debugShowCheckedModeBanner: false,
       locale: _resolveLocale(language),
       localizationsDelegates: AppLocalizations.localizationsDelegates,

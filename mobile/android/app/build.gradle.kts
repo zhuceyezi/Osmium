@@ -1,3 +1,4 @@
+import java.util.Base64
 import java.util.Properties
 
 plugins {
@@ -9,11 +10,18 @@ plugins {
 // Keep signing separate so the game build never reads the upstream release key.
 val gameBuild = providers.gradleProperty("osmiumGame")
     .orElse(providers.environmentVariable("OSMIUM_GAME_BUILD")).orNull == "true"
+if (gameBuild) {
+    val aleafyDefine = Base64.getEncoder().encodeToString("OSMIUM_ALEAFY=true".toByteArray())
+    val dartDefines = providers.gradleProperty("dart-defines").orNull
+    extra["dart-defines"] = listOfNotNull(dartDefines, aleafyDefine).joinToString(",")
+    // Keep the package version code identical across separate architecture APKs.
+    extra["force-version-code-ignoring-abi"] = "true"
+}
 val appLinkScheme = if (gameBuild) "osmium-game" else "osmium"
 val supportedAbis = mapOf("android-arm64" to "arm64-v8a", "android-x64" to "x86_64")
 val buildAbis = if (gameBuild) {
     val targets = providers.gradleProperty("target-platform").orNull?.split(',') ?: supportedAbis.keys
-    targets.map { supportedAbis[it] ?: error("Unsupported Osmium Game ABI target: $it") }.distinct()
+    targets.map { supportedAbis[it] ?: error("Unsupported Osmium Aleafy ABI target: $it") }.distinct()
 } else supportedAbis.values.toList()
 val keystoreProperties = Properties().apply {
     val file = rootProject.file(if (gameBuild) "key-game.properties" else "key.properties")
@@ -83,17 +91,18 @@ android {
     defaultConfig {
         applicationId = "com.osmium.osmium_mobile"
         if (gameBuild) applicationIdSuffix = ".game"
-        manifestPlaceholders["osmiumAppLabel"] = if (gameBuild) "Osmium Game" else "Osmium"
+        manifestPlaceholders["osmiumAppLabel"] = if (gameBuild) "Osmium Aleafy" else "Osmium"
         manifestPlaceholders["osmiumLinkScheme"] = appLinkScheme
         minSdk = 26
         targetSdk = 36
         versionCode = flutter.versionCode
-        versionName = if (Regex("^\\d+\\.\\d+\\.\\d+$").matches(flutter.versionName)) {
+        versionName = if (!gameBuild && Regex("^\\d+\\.\\d+\\.\\d+$").matches(flutter.versionName)) {
             "${flutter.versionName}.0"
         } else {
             flutter.versionName
         }
         buildConfigField("String", "GIT_COMMIT_HASH", "\"$gitCommitHash\"")
+        buildConfigField("boolean", "OSMIUM_ALEAFY", gameBuild.toString())
         buildConfigField("String", "DEEP_LINK_SCHEME", "\"$appLinkScheme\"")
 
         // Flutter assigns ABI filters to each split when --split-per-abi is set.

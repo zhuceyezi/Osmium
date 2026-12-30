@@ -156,7 +156,7 @@ class _MeTabState extends ConsumerState<MeTab> {
               : (acct.hasEmail && acct.email.isNotEmpty
                     ? acct.email
                     : context.l10n.osmiumUser))
-        : (isZh ? '登录 Osmium' : context.l10n.signIn2);
+        : (isZh ? '登录 ${context.appTitle}' : context.l10n.signIn2);
 
     return SizedBox.expand(
       child: MobilePullToRefresh(
@@ -368,7 +368,7 @@ class _MeTabState extends ConsumerState<MeTab> {
                                 strokeWidth: 2,
                               )
                             : null,
-                        onTap: _checkingUpdate ? null : _checkForUpdate,
+                        onTap: _checkForUpdate,
                       ),
                       const MobileDivider(indent: 52),
                       MobileListTile(
