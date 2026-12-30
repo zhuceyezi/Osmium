@@ -666,7 +666,7 @@ public sealed partial class SettingsPage : Page
                 _loading = true;
                 ServiceAutoStartSwitch.IsOn = StartupHelper.IsServiceAutoStartEnabled();
                 _loading = prev;
-                ServiceAutoStartSwitch.IsEnabled = !App.Engine.Coordinator.IsHostSettingsLocked;
+                ServiceAutoStartSwitch.IsEnabled = !App.Engine.Coordinator.IsHostSettingsLocked && ServiceAutoStartHelper.CanManageSystemService();
             }
         }
 
@@ -729,7 +729,7 @@ public sealed partial class SettingsPage : Page
             ServiceAutoStartSwitch.IsOn = StartupHelper.IsServiceAutoStartEnabled();
             UpdateServiceAutoStartRowVisibility();
             _loading = prev;
-            ServiceAutoStartSwitch.IsEnabled = !App.Engine.Coordinator.IsHostSettingsLocked;
+            ServiceAutoStartSwitch.IsEnabled = !App.Engine.Coordinator.IsHostSettingsLocked && ServiceAutoStartHelper.CanManageSystemService();
         }
 
         if (!ok && XamlRoot != null)
@@ -741,7 +741,9 @@ public sealed partial class SettingsPage : Page
                 Title = LocalizationService.GetString("Set_ServiceAutoStartFailedTitle"),
                 Content = new TextBlock
                 {
-                    Text = LocalizationService.GetString("Set_ServiceAutoStartFailedBody"),
+                    Text = LocalizationService.GetString(ServiceAutoStartHelper.CanManageSystemService()
+                        ? "Set_ServiceAutoStartFailedBody"
+                        : "Host_SystemServiceInUse"),
                     FontSize = 13,
                     TextWrapping = TextWrapping.Wrap,
                     MaxWidth = 420
@@ -865,17 +867,18 @@ public sealed partial class SettingsPage : Page
             HostSystemServiceDivider.Visibility = Visibility.Collapsed;
             return;
         }
+        bool canManage = ServiceAutoStartHelper.CanManageSystemService();
         bool ready = SystemServiceHelper.IsServiceReady();
-        RowHostSystemService.Description = ready
-            ? LocalizationService.GetString("Host_SystemServiceReady")
-            : LocalizationService.GetString("Host_SystemServiceMissing");
+        RowHostSystemService.Description = LocalizationService.GetString(!canManage
+            ? "Host_SystemServiceInUse"
+            : ready ? "Host_SystemServiceReady" : "Host_SystemServiceMissing");
         InstallSystemServiceBtn.Content = ready
             ? LocalizationService.GetString("Host_SystemServiceReinstallBtn")
             : LocalizationService.GetString("Host_SystemServiceInstallBtn");
         UninstallSystemServiceBtn.Content = LocalizationService.GetString("Host_SystemServiceUninstallBtn");
         bool locked = App.Engine.Coordinator.IsHostSettingsLocked;
-        InstallSystemServiceBtn.IsEnabled = !locked;
-        UninstallSystemServiceBtn.IsEnabled = ready && !locked;
+        InstallSystemServiceBtn.IsEnabled = canManage && !locked;
+        UninstallSystemServiceBtn.IsEnabled = canManage && ready && !locked;
     }
 
     private async Task ExecuteHostSystemServiceOpAsync(bool install)

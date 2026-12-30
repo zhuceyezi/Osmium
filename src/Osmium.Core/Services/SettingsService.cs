@@ -1,4 +1,6 @@
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -10,6 +12,86 @@ namespace Osmium.Core.Services;
 public sealed partial class SettingsService
 {
     public static bool IsPortable { get; } = File.Exists(Path.Combine(AppContext.BaseDirectory, "portable.dat"));
+
+    public static bool IsAleafy { get; } = File.Exists(Path.Combine(AppContext.BaseDirectory, "aleafy.dat"));
+    public static bool HasSeparateIdentity => IsPortable || IsAleafy;
+
+    private static readonly Lazy<string> DefaultDataDirectory = new(ResolveDefaultDataDirectory);
+
+    public static string GetDefaultDataDirectory() => DefaultDataDirectory.Value;
+
+    private static string ResolveDefaultDataDirectory()
+    {
+        if (IsAleafy)
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            if (identity.IsSystem) return ServiceAutoStartHelper.GetDefaultServiceProfileDirectory();
+            var owner = identity.User ?? throw new IOException("The Windows user SID is unavailable.");
+            return Path.Combine(AppContext.BaseDirectory, "OsmiumData", owner.Value);
+        }
+
+        return IsPortable ? Path.Combine(AppContext.BaseDirectory, "OsmiumData") : GetLocalApplicationDirectory();
+    }
+
+    internal static string GetLocalApplicationDirectory() =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Osmium");
+
+    private static void PrepareAleafyDataDirectory(string path, bool forManagement)
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        if (identity.IsSystem) return;
+        var owner = identity.User ?? throw new IOException("The Windows user SID is unavailable.");
+        var directory = new DirectoryInfo(path);
+
+        for (var parent = directory.Parent; parent != null; parent = parent.Parent)
+        {
+            if (parent.Exists && parent.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException($"Osmium Aleafy data path traverses a reparse point: {parent.FullName}");
+        }
+
+        if (!directory.Exists && !forManagement)
+        {
+            var security = new DirectorySecurity();
+            security.SetOwner(owner);
+            directory.Create(security);
+        }
+
+        if (!directory.Exists) return;
+        if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
+            !owner.Equals(directory.GetAccessControl(AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier))))
+            throw new UnauthorizedAccessException($"Osmium Aleafy data directory is not owned by the current user: {path}");
+
+        if (forManagement) return;
+        var marker = Path.Combine(path, ".game-profile-migrated");
+        if (File.Exists(marker)) return;
+
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var previous = new DirectoryInfo(Path.Combine(local, "Programs", "Osmium Game", "OsmiumData"));
+        if (previous.Exists && !previous.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
+            previous.Parent is { } previousInstall && !previousInstall.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            CopyPreviousProfile(previous, directory);
+        using var migration = File.Open(marker, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read);
+    }
+
+    private static void CopyPreviousProfile(DirectoryInfo previous, DirectoryInfo destination)
+    {
+        var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
+        foreach (var entry in previous.EnumerateFileSystemInfos("*", options))
+        {
+            string target = Path.Combine(destination.FullName, entry.Name);
+            if (entry is DirectoryInfo folder)
+            {
+                var copy = new DirectoryInfo(target);
+                if (copy.Exists && copy.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+                copy.Create();
+                CopyPreviousProfile(folder, copy);
+            }
+            else if (!Path.Exists(target))
+            {
+                File.Copy(entry.FullName, target);
+            }
+        }
+    }
 
     public const string IdentityFileName = "osmium_identity.dat";
     private const string LegacyIdentityFileName = "identity.json";
@@ -65,10 +147,8 @@ public sealed partial class SettingsService
         }
         else
         {
-            string exeDir = AppContext.BaseDirectory;
-            _dataDir = IsPortable
-                ? Path.Combine(exeDir, "OsmiumData")
-                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Osmium");
+            _dataDir = GetDefaultDataDirectory();
+            if (IsAleafy) PrepareAleafyDataDirectory(_dataDir, forManagement);
         }
 
         if (!forManagement) Directory.CreateDirectory(_dataDir);

@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using System.Text.Json.Serialization;
 using System.Text.Json;
 using Osmium.Core.Models;
 
@@ -23,7 +24,18 @@ internal sealed record UpdateRelease(string Version, string? Notes, Dictionary<s
 
 internal static class UpdateService
 {
+    internal const string AleafyReleasePage = "https://github.com/zhuceyezi/Osmium/releases/latest";
+    private const string AleafyRepository = "https://github.com/zhuceyezi/Osmium";
+    private static readonly Uri AleafyReleaseEndpoint = new("https://api.github.com/repos/zhuceyezi/Osmium/releases/latest");
+    private const string AleafyTagPrefix = "aleafy-v";
+
     private sealed record UpdateResponse(bool Ok, UpdateRelease? Data);
+    private sealed record GitHubRelease(
+        [property: JsonPropertyName("tag_name")] string? Tag,
+        [property: JsonPropertyName("target_commitish")] string? Target,
+        string? Body, GitHubAsset[]? Assets);
+    private sealed record GitHubAsset(string? Name,
+        [property: JsonPropertyName("browser_download_url")] string? DownloadUrl);
 
     private static readonly HttpClient Client = new(new HttpClientHandler
     {
@@ -34,6 +46,37 @@ internal static class UpdateService
         Timeout = TimeSpan.FromSeconds(8),
         MaxResponseContentBufferSize = 128 * 1024
     };
+
+    internal static async Task<UpdateRelease?> CheckAleafyAsync(string currentVersion, CancellationToken token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, AleafyReleaseEndpoint);
+        request.Headers.UserAgent.ParseAdd("Osmium-Aleafy");
+        request.Headers.Accept.ParseAdd("application/vnd.github+json");
+        using var response = await Client.SendAsync(request, token).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        var release = await response.Content.ReadFromJsonAsync<GitHubRelease>(cancellationToken: token).ConfigureAwait(false);
+        if (release is not { Target: "game", Tag: { } tag, Assets: { } assets } ||
+            !tag.StartsWith(AleafyTagPrefix, StringComparison.Ordinal))
+            return null;
+
+        int separator = tag.LastIndexOf("-r", StringComparison.Ordinal);
+        if (separator <= AleafyTagPrefix.Length ||
+            !Version.TryParse(tag[AleafyTagPrefix.Length..separator], out var version) ||
+            version.Build < 0 || version.Revision != -1 ||
+            !int.TryParse(tag.AsSpan(separator + 2), System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out int revision) || revision <= 0)
+            return null;
+
+        var available = new Version(version.Major, version.Minor, version.Build, revision);
+        if (available <= AppVersionInfo.ParseFourPart(currentVersion)) return null;
+
+        string architecture = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture ==
+            System.Runtime.InteropServices.Architecture.Arm64 ? "arm64" : "x64";
+        string assetName = $"Osmium-Aleafy-Windows-{architecture}-v{version}-{revision}-Setup.exe";
+        string download = $"{AleafyRepository}/releases/download/{tag}/{assetName}";
+        if (!assets.Any(asset => asset?.Name == assetName && asset.DownloadUrl == download)) return null;
+        return new UpdateRelease(available.ToString(), release.Body, new() { ["installer"] = download });
+    }
 
     public static async Task<UpdateRelease?> CheckAsync(Uri endpoint, string currentVersion, CancellationToken token)
     {

@@ -1285,6 +1285,7 @@
   <data name="Acc_ErrLoginKeyInvalid" xml:space="preserve"><value>登录密钥无效或已移除</value></data>
   <data name="Acc_ErrLoginKeyLimit" xml:space="preserve"><value>登录密钥数量已达上限（最多10个）</value></data>
   <data name="Acc_ErrVersionUnsupported" xml:space="preserve"><value>当前客户端版本已停用，请更新到最新版本后重试</value></data>
+  <data name="Host_SystemServiceInUse" xml:space="preserve"><value>系统服务当前属于原版 Osmium。移除原版服务后，即可为 Osmium Aleafy 启用。</value></data>
   <data name="About_RowVersion" xml:space="preserve"><value>软件版本</value></data>
   <data name="About_RowBuild" xml:space="preserve"><value>构建信息</value></data>
   <data name="About_RowCheckUpdate" xml:space="preserve"><value>检查更新</value></data>
@@ -1680,8 +1681,8 @@
   <data name="Announcement_CloseCountdownFmt" xml:space="preserve"><value>关闭（{0}秒）</value></data>
   <data name="Announcement_Acknowledge" xml:space="preserve"><value>我知道了</value></data>
   <data name="About_ProductFamily" xml:space="preserve"><value>OsmiumRemote</value></data>
-  <data name="App_Name" xml:space="preserve"><value>Osmium</value></data>
-  <data name="About_OsmiumRepository" xml:space="preserve"><value>OsmiumRemote/Osmium</value></data>
+  <data name="App_Name" xml:space="preserve"><value>Osmium Aleafy</value></data>
+  <data name="About_OsmiumRepository" xml:space="preserve"><value>zhuceyezi/Osmium</value></data>
   <data name="About_WebProject" xml:space="preserve"><value>Osmium Web</value></data>
   <data name="About_WebRepository" xml:space="preserve"><value>OsmiumRemote/OsmiumWeb</value></data>
   <data name="About_PlatformWeb" xml:space="preserve"><value>Web</value></data>

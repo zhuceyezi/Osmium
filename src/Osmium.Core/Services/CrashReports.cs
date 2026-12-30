@@ -8,8 +8,8 @@ namespace Osmium.Core.Services;
 
 public static class CrashReports
 {
-    private static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "Osmium", "Diagnostics");
+    private static readonly string Root = Path.Combine(SettingsService.IsAleafy
+        ? SettingsService.GetDefaultDataDirectory() : SettingsService.GetLocalApplicationDirectory(), "Diagnostics");
     private static readonly string Disabled = Path.Combine(Root, "disabled");
     private static readonly string Subject = Path.Combine(Root, "session");
     private static readonly string LaunchFile = Path.Combine(Root, "launch");

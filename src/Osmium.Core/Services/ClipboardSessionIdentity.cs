@@ -9,9 +9,9 @@ internal static class ClipboardSessionIdentity
 
     private static Guid Load()
     {
-        var profile = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (string.IsNullOrEmpty(profile)) throw new IOException("Local application data is unavailable.");
-        var directory = Path.Combine(profile, "Osmium");
+        string directory = SettingsService.IsAleafy
+            ? SettingsService.GetDefaultDataDirectory()
+            : SettingsService.GetLocalApplicationDirectory();
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, "clipboard-source.uuid");
         if (File.Exists(path)) return Guid.ParseExact(File.ReadAllText(path), "D");

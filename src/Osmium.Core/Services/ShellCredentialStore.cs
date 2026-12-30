@@ -21,8 +21,8 @@ public static class ShellCredentialStore
         return id;
     }
 
-    private static string DirectoryPath => Path.Combine(Environment.GetFolderPath(
-        Environment.SpecialFolder.LocalApplicationData), "Osmium", "ShellCredentials");
+    private static string DirectoryPath => Path.Combine(SettingsService.IsAleafy
+        ? SettingsService.GetDefaultDataDirectory() : SettingsService.GetLocalApplicationDirectory(), "ShellCredentials");
     private static string FileFor(string id) => Path.Combine(DirectoryPath, DeviceId(id) + ".bin");
 
     public static IReadOnlyList<string> ListDevices() => !Directory.Exists(DirectoryPath) ? [] :

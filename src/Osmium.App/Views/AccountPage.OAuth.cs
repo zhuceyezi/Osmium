@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Osmium.App.Services;
 using Osmium.Core.Models;
+using Osmium.Core.Services;
 
 namespace Osmium.App.Views;
 
@@ -39,7 +40,9 @@ public sealed partial class AccountPage : Page
         if (_authApiChecking || _isBusy) return;
         if (ClientUpdateRequired)
         {
-            OpenUrlInSystemBrowser("https://github.com/OsmiumRemote/Osmium/releases/latest");
+            OpenUrlInSystemBrowser(SettingsService.HasSeparateIdentity
+                ? UpdateService.AleafyReleasePage
+                : "https://github.com/OsmiumRemote/Osmium/releases/latest");
             return;
         }
         _ = RefreshAuthAvailabilityAsync();

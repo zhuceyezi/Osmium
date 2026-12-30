@@ -19,13 +19,21 @@ public static partial class ServiceAutoStartHelper
     public const string ServiceSessionFileName = "osmium_account_session.svc.dat";
     public const string ServiceIdentityFileName = "osmium_identity.svc.dat";
 
-    public static string DesktopUiActiveMutexName => SettingsService.IsPortable
+    private static string ServiceProfileRegistryPath => SettingsService.IsAleafy
+        ? RegistryKeyPath + @"\Aleafy"
+        : RegistryKeyPath;
+
+    public static string DesktopUiActiveMutexName => SettingsService.HasSeparateIdentity
         ? @"Global\OsmiumGamePortableDesktopUiActive"
         : @"Global\OsmiumDesktopUiActive";
-    public const string ServiceHostYieldEventName = @"Global\OsmiumServiceHostYield";
-    public const string ServiceHostForceYieldEventName = @"Global\OsmiumServiceHostForceYield";
-    public const string ServiceHostStopEventName = @"Global\OsmiumServiceHostStop";
-    public const string ServiceHostStreamingEventName = @"Global\OsmiumServiceHostStreaming";
+    private static string ServiceHostEventPrefix => SettingsService.IsAleafy
+        ? @"Global\OsmiumAleafyServiceHost"
+        : @"Global\OsmiumServiceHost";
+
+    public static string ServiceHostYieldEventName => ServiceHostEventPrefix + "Yield";
+    public static string ServiceHostForceYieldEventName => ServiceHostEventPrefix + "ForceYield";
+    public static string ServiceHostStopEventName => ServiceHostEventPrefix + "Stop";
+    public static string ServiceHostStreamingEventName => ServiceHostEventPrefix + "Streaming";
 
     private const string SharedSyncSddl = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;AU)";
     private const uint TokenQuery = 0x0008;
@@ -164,17 +172,16 @@ public static partial class ServiceAutoStartHelper
 
     public static string GetDefaultServiceProfileDirectory()
     {
-        return Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-            "Osmium",
-            "ServiceProfile");
+        if (SettingsService.IsAleafy) return Path.Combine(AppContext.BaseDirectory, "ServiceProfile");
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Osmium", "ServiceProfile");
     }
 
     public static string GetServiceProfileDirectory()
     {
+        if (SettingsService.IsAleafy) return GetDefaultServiceProfileDirectory();
         try
         {
-            using var key = Registry.LocalMachine.OpenSubKey(RegistryKeyPath, writable: false);
+            using var key = Registry.LocalMachine.OpenSubKey(ServiceProfileRegistryPath, writable: false);
             string? configured = key?.GetValue(RegistryDataDirValue) as string;
             if (!string.IsNullOrWhiteSpace(configured))
             {
@@ -188,14 +195,46 @@ public static partial class ServiceAutoStartHelper
         return GetDefaultServiceProfileDirectory();
     }
 
+    private static string? ReadServiceImage() =>
+        Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\OsmiumSvc", "ImagePath", null) as string;
+
+    private static bool OwnsSystemService(string image)
+    {
+        image = Environment.ExpandEnvironmentVariables(image.Trim());
+        string executable = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "Osmium.exe"));
+        return string.Equals(image, $"\"{executable}\" --service", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(image, $"{executable} --service", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool CanManageSystemService()
+    {
+        if (SettingsService.IsPortable) return false;
+        if (!SettingsService.IsAleafy) return true;
+
+        try
+        {
+            string root = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            if (!string.Equals(root, Path.Combine(programFiles, "Osmium Aleafy"), StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            string? image = ReadServiceImage();
+            return image == null || OwnsSystemService(image);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public static bool IsServiceAutoStartEnabled()
     {
-        // A portable game session must never publish its identity, account or
-        // settings to an existing system-wide Osmium installation.
         if (SettingsService.IsPortable) return false;
         try
         {
-            using var key = Registry.LocalMachine.OpenSubKey(RegistryKeyPath, writable: false);
+            using var key = Registry.LocalMachine.OpenSubKey(ServiceProfileRegistryPath, writable: false);
+            if (SettingsService.IsAleafy && (ReadServiceImage() is not { } image || !OwnsSystemService(image)))
+                return false;
             if (key?.GetValue(RegistryEnabledValue) is int val)
             {
                 return val != 0;
@@ -260,6 +299,7 @@ public static partial class ServiceAutoStartHelper
     {
         try
         {
+            if (!CanManageSystemService()) return false;
             string profileDir = GetDefaultServiceProfileDirectory();
             Directory.CreateDirectory(profileDir);
 
@@ -289,10 +329,10 @@ public static partial class ServiceAutoStartHelper
                 }
             }
 
-            using (var key = Registry.LocalMachine.CreateSubKey(RegistryKeyPath, writable: true))
+            using (var key = Registry.LocalMachine.CreateSubKey(ServiceProfileRegistryPath, writable: true))
             {
                 if (key == null) return false;
-                key.SetValue(RegistryDataDirValue, profileDir, RegistryValueKind.String);
+                if (!SettingsService.IsAleafy) key.SetValue(RegistryDataDirValue, profileDir, RegistryValueKind.String);
                 key.SetValue(RegistryEnabledValue, 1, RegistryValueKind.DWord);
             }
 
@@ -312,9 +352,10 @@ public static partial class ServiceAutoStartHelper
 
     public static bool DisableServiceAutoStartElevated()
     {
+        if (!CanManageSystemService()) return false;
         try
         {
-            using (var key = Registry.LocalMachine.CreateSubKey(RegistryKeyPath, writable: true))
+            using (var key = Registry.LocalMachine.CreateSubKey(ServiceProfileRegistryPath, writable: true))
             {
                 key?.SetValue(RegistryEnabledValue, 0, RegistryValueKind.DWord);
             }

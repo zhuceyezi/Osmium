@@ -10,6 +10,7 @@ using Osmium.App.Services;
 using Osmium.Core.Interop;
 using Osmium.Core.Models;
 using Osmium.Core.Network;
+using Osmium.Core.Services;
 
 namespace Osmium.App.Views;
 
@@ -219,7 +220,7 @@ public sealed partial class SettingsPage : Page
         bool powerProfileBlocked = App.Engine.AccountService.IsLoggedIn && !App.Engine.AccountService.IsProfileComplete;
         HostAllowRemotePowerSwitch.IsEnabled = !locked && !powerProfileBlocked;
         ConfigureWolBtn.IsEnabled = !locked && !powerProfileBlocked;
-        ServiceAutoStartSwitch.IsEnabled = !locked;
+        ServiceAutoStartSwitch.IsEnabled = !locked && ServiceAutoStartHelper.CanManageSystemService();
         HostNotifyOnConnectSwitch.IsEnabled = !locked;
         HostFlashTaskbarOnConnectSwitch.IsEnabled = !locked;
         HostPopupWindowOnConnectSwitch.IsEnabled = !locked;
@@ -668,7 +669,9 @@ public sealed partial class SettingsPage : Page
         RowLaunchOnStartup.Title = LocalizationService.GetString("Set_AutoStart");
         RowLaunchOnStartup.Description = LocalizationService.GetString("Set_AutoStartDesc");
         RowServiceAutoStart.Title = LocalizationService.GetString("Set_ServiceAutoStart");
-        RowServiceAutoStart.Description = LocalizationService.GetString("Set_ServiceAutoStartDesc");
+        RowServiceAutoStart.Description = LocalizationService.GetString(ServiceAutoStartHelper.CanManageSystemService()
+            ? "Set_ServiceAutoStartDesc"
+            : "Host_SystemServiceInUse");
 
         SecClipboardTransferTitle.Text = LocalizationService.GetString("Set_SecClipboardTransfer");
         RowSessionClipboard.Title = LocalizationService.GetString("Set_SessionClipboard");
@@ -1429,7 +1432,7 @@ public sealed partial class SettingsPage : Page
     }
 
     private void AboutRepoOsmiumLink_Click(object sender, RoutedEventArgs e)
-        => OpenExternalUrl("https://github.com/OsmiumRemote/Osmium");
+        => OpenExternalUrl("https://github.com/zhuceyezi/Osmium/tree/game");
 
     private async void BtnAboutCheckUpdate_Click(object sender, RoutedEventArgs e)
     {

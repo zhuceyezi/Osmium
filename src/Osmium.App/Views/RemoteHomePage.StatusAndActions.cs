@@ -36,7 +36,6 @@ public sealed partial class RemoteHomePage : Page
         FlyoutOpenGamepad.Text = LocalizationService.GetString("Nav_GamepadMapper");
         FlyoutOpenSettings.Text = LocalizationService.GetString("Nav_Settings");
 
-        SystemServiceBar.Message = LocalizationService.GetString("Home_SystemServicePrompt");
         EnableSystemServiceBtn.Content = LocalizationService.GetString("Home_SystemServiceEnableBtn");
 
         UpdateDeviceHeader();
@@ -53,9 +52,13 @@ public sealed partial class RemoteHomePage : Page
         bool shouldShow = !SettingsService.IsPortable && !_systemServiceBarDismissed
                           && !SystemServiceHelper.IsServiceReady();
 
+        bool canManage = ServiceAutoStartHelper.CanManageSystemService();
+        SystemServiceBar.Message = LocalizationService.GetString(canManage
+            ? "Home_SystemServicePrompt"
+            : "Host_SystemServiceInUse");
         SystemServiceBar.Visibility = shouldShow ? Visibility.Visible : Visibility.Collapsed;
         SystemServiceBar.IsOpen = shouldShow;
-        EnableSystemServiceBtn.IsEnabled = !App.Engine.Coordinator.IsHostSettingsLocked;
+        EnableSystemServiceBtn.IsEnabled = canManage && !App.Engine.Coordinator.IsHostSettingsLocked;
     }
 
     private void SystemServiceBar_CloseButtonClick(InfoBar sender, object args)
@@ -116,7 +119,7 @@ public sealed partial class RemoteHomePage : Page
         DockHostPolicyBtn.IsEnabled = SettingsPage.CanEditHostVideo;
         FlyoutToggleApproval.IsEnabled = !securityLocked;
         FlyoutToggleApproval.IsChecked = App.Engine.SettingsService.AccessMode == HostAccessMode.Approval;
-        EnableSystemServiceBtn.IsEnabled = !securityLocked;
+        EnableSystemServiceBtn.IsEnabled = !securityLocked && ServiceAutoStartHelper.CanManageSystemService();
 
         UpdateHeroWallpaper();
         UpdateHostControllingHeadline();

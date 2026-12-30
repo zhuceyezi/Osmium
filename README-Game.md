@@ -1,20 +1,20 @@
-# Osmium Game
+# Osmium Aleafy
 
-本分支基于 OsmiumRemote/Osmium 的 master，应用版本为 **1.4.1.0**。连接前优先让两端使用相同版本。1.4.1 的云信令和中继已切换到 HTTPS。用 1.4.1 的 Linux Game 连接 1.3.1 的 Windows 原版时，可能在开始传输画面前收到版本不兼容提示。
+本分支基于 OsmiumRemote/Osmium 的 master，应用版本为 **1.4.1**。连接前优先让两端使用相同版本。1.4.1 的云信令和中继已切换到 HTTPS。用 1.4.1 的 Linux Aleafy 连接 1.3.1 的 Windows 原版时，可能在开始传输画面前收到版本不兼容提示。
 
-**同一台 Windows 主机有两个设备码时**，先保留原版在线，在 Linux Game 中输入 **Osmium Game** 窗口显示的新设备码和密码。原版设备码仍连接原版程序。需要对照画面效果时，先连通游戏版，再选择「原版」画面档位。切换档位会改变视频策略，信令版本保持不变。
+**同一台 Windows 主机有两个设备码时**，先保留原版在线，在 Linux Aleafy 中输入 **Osmium Aleafy** 窗口显示的新设备码和密码。原版设备码仍连接原版程序。需要对照画面效果时，先连通游戏版，再选择「原版」画面档位。切换档位会改变视频策略，信令版本保持不变。
 
 游戏版沿用上游视频格式。可互连的版本混用时，游戏版主机优化采集、编码和发送，游戏版主控优化补包、解码和显示。原版主控沿用原有的接收策略和性能面板。要在详细 OSD 中查看主机各阶段耗时，两端都需要 Windows 游戏版。
 
 ## Windows x64 安装与升级
 
-在另一台电脑上直接运行 **Osmium-Game-…-Setup.exe**。安装程序为当前用户创建开始菜单入口和卸载项，桌面快捷方式可选。若缺少 WebView2，安装程序会尝试联网安装，供网页登录和远程终端使用。
+从 [GitHub Releases](https://github.com/zhuceyezi/Osmium/releases/latest) 下载 Windows x64 的 `Setup.exe`，用管理员权限安装。程序位于 `%ProgramFiles%\Osmium Aleafy`。默认安装虚拟 USB、虚拟显示器和 HIDMaestro 手柄驱动。登录后启动和开机受控是两个独立选项。
 
-安装目录默认为 %LOCALAPPDATA%\Programs\Osmium Game。Game 使用独立的设备码和设置，保留原版服务，跳过原版自动更新和驱动自动安装。先用另一台设备连通 Game 的设备码，再决定是否退出原版。
+**全新安装**时，安装程序注册系统服务。需要开机受控时，在设置中启用并确认登录前可以连接。设备码、设置和日志按 Windows 用户保存在安装目录下的 **OsmiumData** 中，开机受控资料保存在同级 **ServiceProfile**。首次启动会从旧安装版目录 `%LOCALAPPDATA%\Programs\Osmium Game\OsmiumData` 迁移设置。从便携版切换时请重新核对设备码。
 
-升级时，从系统托盘退出 Game，直接运行新的安装程序。升级和卸载都会保留安装目录下的 **OsmiumData**，其中含有本机身份和登录信息。向其他人分发时只发送安装程序或原始 ZIP。
+**与原版共存**时，两版分别保存设备码。系统只允许一份 OsmiumSvc。原版占用服务时，安装程序保留原版的服务。先在另一台设备验证 Aleafy 的普通连接，再安排切换。切换时请保留本地或其他远控入口，卸载原版，重新运行 Aleafy 安装程序以补齐服务和驱动，然后在设置中启用开机受控。
 
-**便携版**可解压整个 ZIP 后运行 **Osmium.exe**。保留同目录的 **portable.dat**。便携版与安装版使用各自目录中的设置，首次从便携版切换到安装版会生成新的设备码。请先退出便携版，再启动安装版。
+**升级**前，从系统托盘退出 Aleafy，运行新的安装程序。卸载会保留设备信息及共享驱动。分发时只发送安装包，避免泄露设备信息。便携 ZIP 可解压后运行 `Osmium.exe`，请保留 `portable.dat`，需要系统服务时使用正式安装版。
 
 ## Windows 游戏串流
 
@@ -39,7 +39,7 @@
 ./scripts/setup-ffmpeg.ps1
 msbuild native/osmium-engine/OsmiumEngine.vcxproj /m /p:Configuration=Release /p:Platform=x64
 dotnet build src/Osmium.App/Osmium.App.csproj -c Release -r win-x64 -p:Platform=x64 -p:RuntimeIdentifiers=win-x64 -p:OsmiumWinUIGraphics=false
-./scripts/package-windows-game.ps1 -OutputPath ../Osmium-Game-win-x64.zip
+./scripts/package-windows-game.ps1 -OutputPath ../Osmium-Aleafy-win-x64.zip
 ```
 
 请使用未启动过的干净构建目录。默认同时生成便携 ZIP 和同名的 **-Setup.exe** 安装程序。只需要便携版时加上 **-ZipOnly**。
@@ -55,12 +55,12 @@ dotnet build src/Osmium.App/Osmium.App.csproj -c Release -r win-x64 -p:Platform=
 如果已有干净的 Game 便携包，可单独运行打包脚本。
 
 ~~~powershell
-./scripts/new-windows-game-installer.ps1 -ArchivePath ../Osmium-Game-win-x64.zip
+./scripts/new-windows-game-installer.ps1 -ArchivePath ../Osmium-Aleafy-win-x64.zip
 ~~~
 
 ## Arch Linux x86_64
 
-aleafy 源分发的 x86_64 包面向 AMD Zen 4（`znver4`）。在支持该指令集且已配置 aleafy 源的电脑上执行 `sudo pacman -Syu osmium-game`。在应用菜单打开 **Osmium Game**，或运行 `osmium-game`。原版与游戏版分开保存设备信息和设置。登录凭据使用桌面环境的密钥环，请先解锁。
+aleafy 源分发的 x86_64 包面向 AMD Zen 4（`znver4`）。在支持该指令集且已配置 aleafy 源的电脑上执行 `sudo pacman -Syu osmium-game`。在应用菜单打开 **Osmium Aleafy**，或运行 `osmium-game`。原版与游戏版分开保存设备信息和设置。登录凭据使用桌面环境的密钥环，请先解锁。
 
 Linux 版默认启用游戏优化。主机依据往返延迟和丢包调整码率，网络好转后逐步恢复。主控会更早请求缺失的关键帧分片，画面排队时优先显示最新解码帧。Windows 的手动档位和详细性能面板仅在 Windows 版提供。
 
@@ -69,6 +69,7 @@ Linux 版默认启用游戏优化。主机依据往返延迟和丢包调整码�
 ```bash
 git submodule update --init --recursive
 export OSMIUM_LINUX_GAME=1
+export OSMIUM_GAME_RELEASE=88
 bash linux/flutter.sh pub get --enforce-lockfile
 bash linux/flutter.sh build linux --release --no-pub
 cd linux/arch
@@ -79,7 +80,7 @@ x86_64 发行构建默认给 C/C++ 和 Rust 组件指定 `znver4`。在其他 CP
 
 ## Android
 
-大多数手机和平板安装 `arm64-v8a` 包。使用 x86_64 系统的设备选择 `x86_64` 包。**Osmium Game** 使用独立的包名 `com.osmium.osmium_mobile.game`，可以和原版共存。第一次使用时重新登录。浏览器授权后如果自动切到原版，返回游戏版即可继续等待登录结果。
+大多数手机和平板安装 `arm64-v8a` 包。使用 x86_64 系统的设备选择 `x86_64` 包。**Osmium Aleafy** 使用独立的包名 `com.osmium.osmium_mobile.game`，可以和原版共存。第一次使用时重新登录。浏览器授权后如果自动切到原版，返回游戏版即可继续等待登录结果。
 
 游戏版在收到后续帧时会更早请求缺失的关键帧分片。解码器积压时，仍然解码参考帧，优先把最新画面送到屏幕。
 

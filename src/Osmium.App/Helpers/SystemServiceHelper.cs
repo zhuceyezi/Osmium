@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Osmium.Core.Interop;
+using Osmium.Core.Services;
 
 namespace Osmium.App.Helpers;
 
@@ -40,6 +41,7 @@ public static class SystemServiceHelper
 
     private static async Task<bool> ExecuteOpAsync(bool install)
     {
+        if (!ServiceAutoStartHelper.CanManageSystemService()) return false;
         try
         {
             if (IsCurrentProcessElevated())

@@ -40,7 +40,9 @@ public static partial class WindowsClipboardHelper
     public static string StagingRootDir
     {
         get;
-    } = Path.Combine(Path.GetTempPath(), "OsmiumFileTransfer");
+    } = SettingsService.IsAleafy
+        ? Path.Combine(SettingsService.GetDefaultDataDirectory(), "ClipboardTransfers")
+        : Path.Combine(Path.GetTempPath(), "OsmiumFileTransfer");
 
     public static uint GetSequenceNumber() => PInvoke.GetClipboardSequenceNumber();
 

@@ -1,12 +1,14 @@
 <div align="center">
   <img src="https://raw.githubusercontent.com/OsmiumRemote/Osmium/master/assets/osmium_logo.svg" alt="Osmium Logo" width="128" />
-  <h1><a href="https://github.com/zhuceyezi/Osmium">Osmium Game</a></h1>
+  <h1><a href="https://github.com/zhuceyezi/Osmium">Osmium Aleafy</a></h1>
 </div>
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20Android%20%7C%20Web-brightgreen)
 [![License](https://img.shields.io/badge/License-Apache_2.0-orange)](LICENSE)
 ![Stars](https://img.shields.io/github/stars/OsmiumRemote/Osmium?style=flat&color=yellow)
 ![Downloads](https://img.shields.io/github/downloads/OsmiumRemote/Osmium/total?style=flat&color=blue)
+
+**[下载 Osmium Aleafy · Download](https://github.com/zhuceyezi/Osmium/releases/latest)**
 
 **[游戏版安装、串流设置与构建说明](README-Game.md)** · Windows x64 安装程序、Android APK 和 Arch Linux Zen 4 包。
 

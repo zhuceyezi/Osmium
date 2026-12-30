@@ -13,8 +13,8 @@ public sealed class LockPinStore
     public LockPinStore(string authority, string owner, string deviceId)
     {
         _scope = SHA256.HashData(Encoding.UTF8.GetBytes($"Osmium.LockPin.v1\0{authority}\0{owner}\0{deviceId}"));
-        _path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Osmium", "LockPins", Convert.ToHexString(_scope) + ".bin");
+        string root = SettingsService.IsAleafy ? SettingsService.GetDefaultDataDirectory() : SettingsService.GetLocalApplicationDirectory();
+        _path = Path.Combine(root, "LockPins", Convert.ToHexString(_scope) + ".bin");
     }
 
     public bool Paused => File.Exists(PendingPath);

@@ -74,7 +74,9 @@ try {
     [IO.Compression.ZipFile]::ExtractToDirectory($archive, $payload)
     foreach ($file in 'portable.dat', 'Osmium.exe', 'Osmium.dll', 'Osmium.Core.dll', 'OsmiumEngine.dll',
             'osmium_h3.dll', 'Osmium.pri', 'coreclr.dll', 'Microsoft.WindowsAppRuntime.dll', 'WebView2Loader.dll',
-            'SDL3.dll', 'avcodec-62.dll', 'avutil-60.dll', 'swscale-9.dll', 'swresample-6.dll') {
+            'drivers\usbip2_ude\usbip2_ude.inf', 'drivers\usbip2_ude\usbip2_ude.sys', 'drivers\usbip2_ude\usbip2_ude.cat',
+            'drivers\osmium_vdd\OsmiumVdd.inf', 'drivers\osmium_vdd\OsmiumVdd.dll', 'drivers\osmium_vdd\osmiumvdd.cat',
+            'HIDMaestro.Core.dll', 'SDL3.dll', 'avcodec-62.dll', 'avutil-60.dll', 'swscale-9.dll', 'swresample-6.dll') {
         if (!(Test-Path -LiteralPath (Join-Path $payload $file) -PathType Leaf)) {
             throw "Incomplete Game ZIP. Missing $file"
         }
@@ -83,6 +85,7 @@ try {
         throw 'Use a fresh Game ZIP without device data.'
     }
     Copy-Item -LiteralPath "$PSScriptRoot\..\README-Game.md" -Destination "$payload\README-Game.md" -Force
+    [IO.File]::WriteAllText("$payload\aleafy.dat", 'Aleafy')
     Assert-X64Image "$payload\Osmium.exe"
     Assert-X64Image "$payload\OsmiumEngine.dll"
     Assert-MicrosoftFile $VcRuntimePath

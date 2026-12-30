@@ -17,7 +17,7 @@ namespace Osmium.App;
 
 public static class Program
 {
-    internal static string SingleInstanceKey => SettingsService.IsPortable ? "OsmiumGamePortable" : "Osmium";
+    internal static string SingleInstanceKey => SettingsService.HasSeparateIdentity ? "OsmiumGamePortable" : "Osmium";
     private const uint MbOk = 0x00000000;
     private const uint MbIconError = 0x00000010;
     private static int _reportedFatalError;
@@ -112,6 +112,9 @@ public static class Program
 
         try
         {
+            if (SettingsService.IsAleafy)
+                Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER",
+                    Path.Combine(SettingsService.GetDefaultDataDirectory(), "WebView2"));
             InitializeWindowsAppRuntime();
 
             bool isRestartLaunch = args != null && args.Any(a =>
@@ -145,10 +148,10 @@ public static class Program
             }
 
             startApp:
-            var startupUpdate = SettingsService.IsPortable
-                ? StartupUpdateResult.Checked
-                : StartupWindowsUpdate.Check(LaunchedAtStartup,
-                    args?.Contains("--skip-update", StringComparer.OrdinalIgnoreCase) == true,
+            bool skipUpdate = args?.Contains("--skip-update", StringComparer.OrdinalIgnoreCase) == true;
+            var startupUpdate = SettingsService.HasSeparateIdentity
+                ? (skipUpdate ? StartupUpdateResult.Checked : StartupUpdateResult.Legacy)
+                : StartupWindowsUpdate.Check(LaunchedAtStartup, skipUpdate,
                     args?.Contains("--update-failed", StringComparer.OrdinalIgnoreCase) == true);
             StartupUpdateChecked = startupUpdate != StartupUpdateResult.Legacy;
             if (startupUpdate == StartupUpdateResult.RecoveryFailed)
@@ -311,13 +314,15 @@ public static class Program
 
             if (string.Equals(args[i], "--install-service", StringComparison.OrdinalIgnoreCase))
             {
-                exitCode = NativeMethods.Osmium_InstallSystemService() != 0 ? 0 : 1;
+                exitCode = ServiceAutoStartHelper.CanManageSystemService() &&
+                    NativeMethods.Osmium_InstallSystemService() != 0 ? 0 : 1;
                 return true;
             }
 
             if (string.Equals(args[i], "--uninstall-service", StringComparison.OrdinalIgnoreCase))
             {
-                exitCode = NativeMethods.Osmium_UninstallSystemService() != 0 ? 0 : 1;
+                exitCode = ServiceAutoStartHelper.CanManageSystemService() &&
+                    NativeMethods.Osmium_UninstallSystemService() != 0 ? 0 : 1;
                 return true;
             }
 
@@ -499,13 +504,7 @@ public static class Program
         try
         {
             string logDir = App.Engine?.Logging.LogDirectory
-                            ?? Path.Combine(
-                                File.Exists(Path.Combine(AppContext.BaseDirectory, "portable.dat"))
-                                    ? Path.Combine(AppContext.BaseDirectory, "OsmiumData")
-                                    : Path.Combine(
-                                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                                        "Osmium"),
-                                "logs");
+                            ?? Path.Combine(SettingsService.GetDefaultDataDirectory(), "logs");
             Directory.CreateDirectory(logDir);
             string logPath = Path.Combine(logDir, startup ? "startup_crash.log" : "crash.log");
             string content =
@@ -522,6 +521,7 @@ public static class Program
         }
         catch
         {
+            if (SettingsService.IsAleafy) return null;
             try
             {
                 string fallback = Path.Combine(Path.GetTempPath(),

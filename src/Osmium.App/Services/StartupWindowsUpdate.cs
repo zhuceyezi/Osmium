@@ -87,6 +87,9 @@ internal static partial class StartupWindowsUpdate
     internal static async Task<(WindowsUpdatePlan? Plan, UpdateRelease? Manual)> GetOfferAsync(
         Uri origin, string? language, CancellationToken token, bool inspectOnly = false)
     {
+        if (SettingsService.HasSeparateIdentity)
+            return (null, await UpdateService.CheckAleafyAsync(AppVersionInfo.Current, token).ConfigureAwait(false));
+
         if (origin.Scheme != Uri.UriSchemeHttps || origin.UserInfo.Length != 0) throw new NotSupportedException();
         string arch = ArchitectureName;
         string locale = Uri.EscapeDataString(language ?? System.Globalization.CultureInfo.CurrentUICulture.Name);

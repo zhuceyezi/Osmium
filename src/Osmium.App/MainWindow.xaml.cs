@@ -190,7 +190,7 @@ public sealed partial class MainWindow : Window
 
     public void ApplyLocalization()
     {
-        AppNameText.Text = Title = LocalizationService.GetString("App_Name") + " Game";
+        AppNameText.Text = Title = LocalizationService.GetString("App_Name");
         NavHeaderThisDevice.Content = LocalizationService.GetString("Nav_SectionThisDevice");
         NavHeaderRemote.Content = LocalizationService.GetString("Nav_SectionRemoteAssist");
         NavFeedbackText.Text = LocalizationService.GetString("Feedback_Title");
@@ -560,7 +560,7 @@ public sealed partial class MainWindow : Window
     {
         if (!App.Engine.Coordinator.IsHostStreaming)
         {
-            return "Osmium";
+            return LocalizationService.GetString("App_Name");
         }
 
         var info = App.Engine.Coordinator.ActiveHostSessionInfo;

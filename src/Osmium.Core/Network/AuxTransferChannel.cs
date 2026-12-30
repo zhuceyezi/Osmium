@@ -118,6 +118,7 @@ public sealed class AuxTransferChannel : IDisposable
     {
         get
         {
+            if (SettingsService.IsAleafy) return Path.Combine(SettingsService.GetDefaultDataDirectory(), "Received");
             var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
             var parent = string.IsNullOrEmpty(documents)
                 ? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)

@@ -7,7 +7,7 @@ namespace Osmium.App.Helpers;
 internal static class StartupHelper
 {
     private const string RunRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private static string ValueName => SettingsService.IsPortable ? "OsmiumGamePortable" : "Osmium";
+    private static string ValueName => SettingsService.HasSeparateIdentity ? "OsmiumGamePortable" : "Osmium";
 
     public static bool IsAutoStartEnabled()
     {
@@ -26,6 +26,7 @@ internal static class StartupHelper
 
     public static async Task<bool> EnableServiceAutoStartAsync(AccountService account, SettingsService settings)
     {
+        if (!ServiceAutoStartHelper.CanManageSystemService()) return false;
         try
         {
             string dataDir = settings.DataDirectory;
@@ -69,6 +70,7 @@ internal static class StartupHelper
 
     public static async Task<bool> DisableServiceAutoStartAsync()
     {
+        if (!ServiceAutoStartHelper.CanManageSystemService()) return false;
         try
         {
             bool ok;

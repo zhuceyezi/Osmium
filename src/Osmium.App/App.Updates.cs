@@ -34,8 +34,9 @@ public partial class App
         _checkingForUpdate = true;
         try
         {
-            var endpoint = GetUpdateEndpoint();
-            _pendingUpdate = await UpdateService.CheckAsync(endpoint, AppVersionInfo.Current, _updateLifetime.Token);
+            _pendingUpdate = SettingsService.HasSeparateIdentity
+                ? await UpdateService.CheckAleafyAsync(AppVersionInfo.Current, _updateLifetime.Token)
+                : await UpdateService.CheckAsync(GetUpdateEndpoint(), AppVersionInfo.Current, _updateLifetime.Token);
         }
         catch (OperationCanceledException)
         {
