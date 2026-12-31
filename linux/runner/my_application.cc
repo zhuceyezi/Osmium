@@ -79,6 +79,12 @@ static void my_application_setup_tray(MyApplication* self) {
                                               APP_INDICATOR_CATEGORY_APPLICATION_STATUS);
 #pragma GCC diagnostic pop
   if (!indicator) return;
+#ifdef APP_INDICATOR_SIGNAL_ACTIVATE_EVENT
+  // Tray hosts can deliver a double-click as one or two activations.
+  // Always present the existing window, never toggle its visibility.
+  g_signal_connect_swapped(indicator, APP_INDICATOR_SIGNAL_ACTIVATE_EVENT,
+                           G_CALLBACK(g_application_activate), self);
+#endif
   app_indicator_set_status(indicator, APP_INDICATOR_STATUS_ACTIVE);
   app_indicator_set_title(indicator, kDisplayName);
   app_indicator_set_menu(indicator, GTK_MENU(menu));
@@ -140,6 +146,25 @@ static void my_application_activate(GApplication* application) {
   wayland = GDK_IS_WAYLAND_DISPLAY(gtk_widget_get_display(GTK_WIDGET(window)));
 #endif
 
+#ifdef OSMIUM_LINUX_GAME
+  // An invisible custom titlebar keeps GTK's native edge resize handles.
+  gtk_window_set_title(window, kDisplayName);
+  if (g_strcmp0(self->dart_entrypoint_arguments[0], "--osmium-file-window") != 0) {
+    GtkWidget* titlebar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_no_show_all(titlebar, TRUE);
+    gtk_window_set_titlebar(window, titlebar);
+    gtk_widget_hide(titlebar);
+    gtk_style_context_add_class(gtk_widget_get_style_context(GTK_WIDGET(window)),
+                                "osmium-main");
+    g_autoptr(GtkCssProvider) css = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(css,
+        "window.osmium-main, window.osmium-main decoration {"
+        " border: none; border-radius: 0; box-shadow: none; }"
+        "window.osmium-main decoration { margin: 6px; }", -1, nullptr);
+    gtk_style_context_add_provider_for_screen(gtk_window_get_screen(window),
+        GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+  }
+#else
   // Use a header bar when running in GNOME as this is the common style used
   // by applications and is the setup most users will be using (e.g. Ubuntu
   // desktop).
@@ -167,6 +192,8 @@ static void my_application_activate(GApplication* application) {
     gtk_window_set_title(window, kDisplayName);
   }
 
+#endif
+
 #if defined(OSMIUM_LINUX_GAME)
   gtk_window_set_default_size(window, 1120, 760);
   gtk_widget_set_size_request(GTK_WIDGET(window), 860, 600);
@@ -184,6 +211,13 @@ static void my_application_activate(GApplication* application) {
 #endif
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);
+
+  // Flutter consumes delete-event when its view is realized. Register first
+  // so closing the main window can hide it without shutting down the engine.
+  self->window = window;
+  self->quitting = FALSE;
+  g_signal_connect(window, "delete-event",
+                   G_CALLBACK(my_application_close_request), self);
 
   FlView* view = fl_view_new(project);
   GdkRGBA background_color;
@@ -206,10 +240,6 @@ static void my_application_activate(GApplication* application) {
   if (wayland) gtk_widget_show(GTK_WIDGET(window));
   gtk_widget_grab_focus(GTK_WIDGET(view));
 
-  self->window = window;
-  self->quitting = FALSE;
-  g_signal_connect(window, "delete-event",
-                   G_CALLBACK(my_application_close_request), self);
 #ifdef HAVE_APPINDICATOR
   my_application_setup_tray(self);
 #endif

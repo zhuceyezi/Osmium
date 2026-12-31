@@ -52,7 +52,7 @@ class OsmiumPage extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(
               24,
-              isLinuxGame ? 22 : 16,
+              isLinuxGame ? 4 : 16,
               24,
               0,
             ),

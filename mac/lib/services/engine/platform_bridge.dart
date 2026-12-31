@@ -234,6 +234,12 @@ class PlatformBridge {
 
   Future<String?> getComputerName() => _invoke<String>('getComputerName');
 
+  Future<void> moveWindow() => _invoke<void>('moveWindow');
+  Future<void> minimizeWindow() => _invoke<void>('minimizeWindow');
+  Future<void> toggleMaximize() => _invoke<void>('toggleMaximize');
+  Future<bool> isMaximized() async => await _invoke<bool>('isMaximized') ?? false;
+  Future<void> closeWindow() => _invoke<void>('closeWindow');
+
   Future<void> showMainWindow() => _invoke<void>('showMainWindow');
 
   Future<void> dismissMessageNotification(int id) async {

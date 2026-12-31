@@ -43,6 +43,7 @@ import '../shared/extended_display_invite_dialog.dart';
 import '../theme/osmium_mac_theme.dart';
 import '../widgets/osmium_dialogs.dart';
 import '../widgets/osmium_card.dart';
+import 'linux_window_controls.dart';
 import 'shell_scope.dart';
 
 final messageRequestProvider = Provider<MessageRequest>((ref) {
@@ -645,7 +646,7 @@ class _MacShellState extends ConsumerState<MacShell>
                               if (isLinuxGame)
                                 const SizedBox(
                                   height: 66,
-                                  child: _SidebarBrand(),
+                                  child: WindowDragArea(child: _SidebarBrand()),
                                 ),
                               Expanded(
                                 child: _SidebarList(
@@ -706,7 +707,23 @@ class _MacShellState extends ConsumerState<MacShell>
                                 ),
                               ),
                             ),
-                            child: _buildPage(),
+                            child: isLinuxGame
+                                ? Column(
+                                    children: [
+                                      const Row(
+                                        children: [
+                                          Expanded(
+                                            child: WindowDragArea(
+                                              child: SizedBox(height: 32),
+                                            ),
+                                          ),
+                                          LinuxWindowControls(),
+                                        ],
+                                      ),
+                                      Expanded(child: _buildPage()),
+                                    ],
+                                  )
+                                : _buildPage(),
                           ),
                         ),
                       ],

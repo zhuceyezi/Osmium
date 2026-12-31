@@ -389,10 +389,72 @@ void OpenFileWindow(GtkApplication* application, const char* port,
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
+#ifdef OSMIUM_LINUX_GAME
+// The compositor owns the release after begin_move_drag. Finish the drag
+// inside Flutter first, otherwise it discards the next primary button press.
+void EndFlutterDrag(GtkWindow* window, GdkDevice* pointer) {
+  GtkWidget* view = gtk_bin_get_child(GTK_BIN(window));
+  if (!FL_IS_VIEW(view)) return;
+  g_autoptr(GList) children = gtk_container_get_children(GTK_CONTAINER(view));
+  for (GList* item = children; item; item = item->next) {
+    if (!GTK_IS_EVENT_BOX(item->data)) continue;
+    GtkWidget* target = GTK_WIDGET(item->data);
+    GdkWindow* surface = gtk_widget_get_window(target);
+    if (!surface) return;
+    g_autoptr(GdkEvent) release = gdk_event_new(GDK_BUTTON_RELEASE);
+    release->button.window = GDK_WINDOW(g_object_ref(surface));
+    release->button.send_event = TRUE;
+    release->button.button = GDK_BUTTON_PRIMARY;
+    release->button.time = static_cast<guint32>(g_get_monotonic_time() / 1000);
+    GdkModifierType state{};
+    gdk_window_get_device_position_double(surface, pointer, &release->button.x,
+                                          &release->button.y, &state);
+    release->button.state = state;
+    gdk_event_set_device(release, pointer);
+    gtk_widget_event(target, release);
+    return;
+  }
+}
+#endif
+
 void Methods(FlMethodChannel*, FlMethodCall* call, gpointer data) {
   auto& bridge = *static_cast<DesktopBridge*>(data);
   if (HandleSessionClipboard(bridge.window, call)) return;
   const std::string method = fl_method_call_get_name(call);
+#ifdef OSMIUM_LINUX_GAME
+  if (method == "moveWindow") {
+    auto* display = gtk_widget_get_display(GTK_WIDGET(bridge.window));
+    auto* pointer = gdk_seat_get_pointer(gdk_display_get_default_seat(display));
+    if (pointer) {
+      int x, y;
+      gdk_device_get_position(pointer, nullptr, &x, &y);
+      EndFlutterDrag(bridge.window, pointer);
+      gtk_window_begin_move_drag(bridge.window, 1, x, y, GDK_CURRENT_TIME);
+    }
+    Respond(call);
+    return;
+  }
+  if (method == "toggleMaximize") {
+    if (gtk_window_is_maximized(bridge.window)) gtk_window_unmaximize(bridge.window);
+    else gtk_window_maximize(bridge.window);
+    Respond(call);
+    return;
+  }
+  if (method == "isMaximized") {
+    RespondBool(call, gtk_window_is_maximized(bridge.window));
+    return;
+  }
+  if (method == "minimizeWindow") {
+    gtk_window_iconify(bridge.window);
+    Respond(call);
+    return;
+  }
+  if (method == "closeWindow") {
+    Respond(call);
+    gtk_window_close(bridge.window);
+    return;
+  }
+#endif
   if (method == "openFileTransferWindow") {
     const auto* port = StringArg(call, "port");
     const auto* title = StringArg(call, "title");

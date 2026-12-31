@@ -27,6 +27,7 @@ import '../../services/session/port_mapping_client.dart';
 import '../../services/session/remote_session_controller.dart';
 import '../../services/engine/platform_bridge.dart';
 import '../../state/app_controller.dart';
+import '../shell/linux_window_controls.dart';
 import '../theme/osmium_mac_theme.dart';
 import '../theme/osmium_typography.dart';
 import '../widgets/osmium_card.dart';
@@ -1930,6 +1931,10 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
             const SizedBox(width: 6),
           ],
           _controlCenter(menu),
+          if (isLinuxGame) ...[
+            const WindowDragArea(child: SizedBox(width: 40, height: 44)),
+            const LinuxWindowControls(),
+          ],
         ],
       ),
     );
