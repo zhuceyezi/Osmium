@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Osmium.App.Services;
 using Osmium.Core.Models;
 using Osmium.Core.Network;
+using Osmium.Core.Services;
 
 namespace Osmium.App.Views;
 
@@ -14,6 +15,7 @@ public sealed partial class PeerDevicePage
 
     private static bool CanUpdatePeer([NotNullWhen(true)] AccountDeviceDto? device) =>
         device is { IsOnline: true, SupportsRemoteUpdate: true } &&
+        (!SettingsService.HasSeparateIdentity || device.OsVersion?.EndsWith(AccountService.AleafyDeviceSuffix, StringComparison.Ordinal) == true) &&
         App.Engine.AccountService.IsLoggedIn && !App.Engine.AccountService.IsLocked &&
         device.DeviceId != App.Engine.SettingsService.Identity.DeviceId;
 
@@ -61,11 +63,16 @@ public sealed partial class PeerDevicePage
         {
             string? expectedVersion = null;
             string message = LocalizationService.Format("Peer_RemoteUpdateConfirm", device.DeviceName);
-            if (checkFirst || device.IsBeingControlled)
+            if (SettingsService.HasSeparateIdentity || checkFirst || device.IsBeingControlled)
             {
                 Progress("About_CheckingUpdate");
                 var check = await account.CheckDeviceUpdateAsync(id);
                 if (!IsCurrent()) return;
+                if (SettingsService.HasSeparateIdentity && check.Data?.ServerEstimate == true)
+                {
+                    await NotifyAsync(LocalizationService.GetString("Peer_RemoteUpdateUnavailable"));
+                    return;
+                }
                 message = DescribeUpdateResult(device, check, checking: true);
                 if (!check.Ok || check.Data is not { Status: "available", LatestVersion: { Length: > 0 } latest })
                 {

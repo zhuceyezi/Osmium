@@ -11,6 +11,12 @@ namespace Osmium.Core.Services;
 
 public sealed partial class AccountService : IDisposable
 {
+    // The account API exposes OS text, but no separate distribution field.
+    public const string AleafyDeviceSuffix = " (Osmium Aleafy)";
+    internal static string DeviceOsVersion => SettingsService.IsAleafy
+        ? Environment.OSVersion.VersionString + AleafyDeviceSuffix
+        : Environment.OSVersion.VersionString;
+
     private const string SessionFileName = "osmium_account_session.dat";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -288,7 +294,7 @@ public sealed partial class AccountService : IDisposable
             password,
             device_id = _settings.Identity.DeviceId,
             device_name = _settings.Identity.DeviceName,
-            os_version = Environment.OSVersion.VersionString,
+            os_version = DeviceOsVersion,
             device_secret = _settings.Identity.DeviceSecret
         }, retryOnTransient: true);
 
@@ -330,7 +336,7 @@ public sealed partial class AccountService : IDisposable
                 code = code.Trim(),
                 device_id = _settings.Identity.DeviceId,
                 device_name = _settings.Identity.DeviceName,
-                os_version = Environment.OSVersion.VersionString,
+                os_version = DeviceOsVersion,
                 device_secret = _settings.Identity.DeviceSecret
             });
         if (result.Ok && result.Data != null && !string.IsNullOrWhiteSpace(result.Data.Stoken))
@@ -397,7 +403,7 @@ public sealed partial class AccountService : IDisposable
                 code = code.Trim(),
                 device_id = _settings.Identity.DeviceId,
                 device_name = _settings.Identity.DeviceName,
-                os_version = Environment.OSVersion.VersionString,
+                os_version = DeviceOsVersion,
                 device_secret = _settings.Identity.DeviceSecret
             },
             retryOnTransient: false);
@@ -432,7 +438,7 @@ public sealed partial class AccountService : IDisposable
         {
             device_id = _settings.Identity.DeviceId,
             device_name = _settings.Identity.DeviceName,
-            os_version = Environment.OSVersion.VersionString,
+            os_version = DeviceOsVersion,
             device_secret = _settings.Identity.DeviceSecret
         }, retryOnTransient: true);
 
@@ -486,7 +492,7 @@ public sealed partial class AccountService : IDisposable
             platform = "windows",
             device_id = _settings.Identity.DeviceId,
             device_name = _settings.Identity.DeviceName,
-            os_version = Environment.OSVersion.VersionString,
+            os_version = DeviceOsVersion,
             device_secret = _settings.Identity.DeviceSecret
         }, retryOnTransient: true);
 
@@ -1180,7 +1186,7 @@ public sealed partial class AccountService : IDisposable
             login_key = loginKey.Trim(),
             device_id = _settings.Identity.DeviceId,
             device_name = _settings.Identity.DeviceName,
-            os_version = Environment.OSVersion.VersionString,
+            os_version = DeviceOsVersion,
             device_secret = _settings.Identity.DeviceSecret
         }, retryOnTransient: false);
         if (result.Ok && result.Data != null && !string.IsNullOrWhiteSpace(result.Data.Stoken))

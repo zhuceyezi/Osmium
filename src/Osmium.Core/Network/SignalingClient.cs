@@ -1122,7 +1122,7 @@ public sealed partial class SignalingClient : IDisposable
                 steamLibrary = CanReadSteamLibrary
             },
             clientVersion = AppVersionInfo.Current,
-            osVersion = Environment.OSVersion.VersionString,
+            osVersion = AccountService.DeviceOsVersion,
             ltoken = reqLtoken,
             powerProfile = profile == null
                 ? null

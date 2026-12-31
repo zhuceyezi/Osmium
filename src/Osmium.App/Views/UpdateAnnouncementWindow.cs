@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Osmium.App.Helpers;
 using Osmium.App.Services;
+using Osmium.Core.Services;
 
 namespace Osmium.App.Views;
 
@@ -25,7 +26,7 @@ internal sealed class UpdateAnnouncementWindow : Window
             TextWrapping = TextWrapping.Wrap
         };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-        if (release.InstallerOffer != null)
+        if (release.InstallerOffer != null || (SettingsService.IsAleafy && release.AleafyInstaller != null))
         {
             var install = new Button { Content = LocalizationService.GetString("FastUpdate_InstallNow") };
             install.Click += (_, _) =>

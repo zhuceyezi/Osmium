@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json;
 using Osmium.Core.Models;
+using Osmium.Update;
 
 namespace Osmium.App.Services;
 
@@ -10,6 +11,8 @@ internal sealed record InstallerSignature(string KeyId, string PublicKey, string
 internal sealed record UpdateRelease(string Version, string? Notes, Dictionary<string, string>? Downloads,
     bool ChunkUpdates = false, InstallerSignature? InstallerOffer = null)
 {
+    internal InnoPackage? AleafyInstaller { get; init; }
+
     public Uri? GetDownloadUri(string kind)
     {
         return Downloads != null &&
@@ -33,8 +36,8 @@ internal static class UpdateService
     private sealed record GitHubRelease(
         [property: JsonPropertyName("tag_name")] string? Tag,
         [property: JsonPropertyName("target_commitish")] string? Target,
-        string? Body, GitHubAsset[]? Assets);
-    private sealed record GitHubAsset(string? Name,
+        bool? Draft, bool? Prerelease, string? Body, GitHubAsset[]? Assets);
+    private sealed record GitHubAsset(string? Name, string? State, string? Digest, long Size,
         [property: JsonPropertyName("browser_download_url")] string? DownloadUrl);
 
     private static readonly HttpClient Client = new(new HttpClientHandler
@@ -55,7 +58,7 @@ internal static class UpdateService
         using var response = await Client.SendAsync(request, token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         var release = await response.Content.ReadFromJsonAsync<GitHubRelease>(cancellationToken: token).ConfigureAwait(false);
-        if (release is not { Target: "game", Tag: { } tag, Assets: { } assets } ||
+        if (release is not { Target: "game", Draft: false, Prerelease: false, Tag: { } tag, Assets: { } assets } ||
             !tag.StartsWith(AleafyTagPrefix, StringComparison.Ordinal))
             return null;
 
@@ -74,8 +77,21 @@ internal static class UpdateService
             System.Runtime.InteropServices.Architecture.Arm64 ? "arm64" : "x64";
         string assetName = $"Osmium-Aleafy-Windows-{architecture}-v{version}-{revision}-Setup.exe";
         string download = $"{AleafyRepository}/releases/download/{tag}/{assetName}";
-        if (!assets.Any(asset => asset?.Name == assetName && asset.DownloadUrl == download)) return null;
-        return new UpdateRelease(available.ToString(), release.Body, new() { ["installer"] = download });
+        var asset = assets.FirstOrDefault(item => item is { State: "uploaded" } &&
+            item.Name == assetName && item.DownloadUrl == download);
+        if (asset == null) throw new JsonException("Missing Aleafy Windows installer.");
+
+        var releaseInfo = new UpdateRelease(available.ToString(), release.Body, new() { ["installer"] = download });
+        if (asset.Digest is not { } digest || !digest.StartsWith("sha256:", StringComparison.Ordinal) ||
+            !ReleaseIndex.IsHash(digest[7..]) || asset.Size is <= 0 or > StartupWindowsUpdate.InstallerLimit)
+            return releaseInfo;
+
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        return releaseInfo with
+        {
+            AleafyInstaller = new InnoPackage(1, "Osmium Aleafy", "inno", architecture, releaseInfo.Version,
+                download, digest[7..], asset.Size, now, now + 3600)
+        };
     }
 
     public static async Task<UpdateRelease?> CheckAsync(Uri endpoint, string currentVersion, CancellationToken token)

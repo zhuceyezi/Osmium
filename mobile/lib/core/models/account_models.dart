@@ -5,6 +5,7 @@ import 'package:osmium_message_center/osmium_message_center.dart';
 
 import 'package:osmium_mobile/core/constants/osmium_constants.dart';
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
+import 'package:osmium_mobile/core/mobile_platform.dart';
 
 export 'package:osmium_network/quick_launch.dart';
 
@@ -518,6 +519,8 @@ class AccountDeviceDto {
           .toList(growable: false);
     }
 
+    final osVersion = (json['os_version'] ?? json['osVersion'] ?? 'Windows')
+        .toString();
     return AccountDeviceDto(
       deviceId: (json['device_id'] ?? json['deviceId'] ?? '').toString(),
       deviceName: (json['device_name'] ?? json['deviceName'] ?? '').toString(),
@@ -526,8 +529,7 @@ class AccountDeviceDto {
       customName: (json['custom_name'] ?? json['customName']) as String?,
       note: json['note'] is String ? json['note'] as String : null,
       tagColor: json['tag_color'] is String ? json['tag_color'] as String : null,
-      osVersion: (json['os_version'] ?? json['osVersion'] ?? 'Windows')
-          .toString(),
+      osVersion: osVersion,
       lastIp: (json['last_ip'] ?? json['lastIp'] ?? '').toString(),
       isOnline: json['is_online'] == true || json['isOnline'] == true,
       allowRemote:
@@ -539,7 +541,9 @@ class AccountDeviceDto {
       allowQuickLaunch:
           json['allow_quick_launch'] == true ||
           json['allowQuickLaunch'] == true,
-      supportsRemoteUpdate: json['supports_remote_update'] == true,
+      supportsRemoteUpdate:
+          json['supports_remote_update'] == true &&
+          (!isAleafyAndroid || osVersion.endsWith(' (Osmium Aleafy)')),
       wolMacs: parseStringList(json['wol_macs'] ?? json['wolMacs']),
       wolBroadcasts: parseStringList(
         json['wol_broadcasts'] ?? json['wolBroadcasts'],

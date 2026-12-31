@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Osmium.Core.Models;
 using Osmium.Core.Network;
+using Osmium.Core.Services;
 using Osmium.Update;
 
 namespace Osmium.App.Services;
@@ -15,7 +16,7 @@ internal sealed record InnoPackage(int Format, string Product, string Type, stri
 
 internal static partial class StartupWindowsUpdate
 {
-    private const long InstallerLimit = 400_000_000;
+    internal const long InstallerLimit = 400_000_000;
 
     private static InnoPackage VerifyInstaller(UpdateRelease release, InstallerSignature signed)
     {
@@ -57,6 +58,9 @@ internal static partial class StartupWindowsUpdate
         for (int hop = 0; hop <= 4; hop++)
         {
             if (!ValidInstallerUri(uri)) throw new InvalidDataException();
+            if (SettingsService.HasSeparateIdentity &&
+                (!uri.IsDefaultPort || uri.Host is not ("github.com" or "release-assets.githubusercontent.com" or "objects.githubusercontent.com")))
+                throw new InvalidDataException();
             using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
             if (response.StatusCode is HttpStatusCode.MovedPermanently or HttpStatusCode.Found or HttpStatusCode.SeeOther
                 or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect)
@@ -102,7 +106,8 @@ internal static partial class StartupWindowsUpdate
             if (Convert.ToHexStringLower(hash) != package.Sha256) throw new InvalidDataException();
             var info = FileVersionInfo.GetVersionInfo(path);
             var fileVersion = new Version(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart, info.FilePrivatePart);
-            if (info.FileDescription != "Osmium Installer" || AppVersionInfo.ParseFourPart(package.Version) != fileVersion ||
+            string description = SettingsService.HasSeparateIdentity ? "Osmium Aleafy Setup" : "Osmium Installer";
+            if (info.FileDescription?.TrimEnd() != description || AppVersionInfo.ParseFourPart(package.Version) != fileVersion ||
                 fileVersion <= AppVersionInfo.ParseFourPart(AppVersionInfo.Current))
                 throw new InvalidDataException();
             return file;
@@ -136,7 +141,11 @@ internal static partial class StartupWindowsUpdate
         if (WindowsUpdateLocation.IsInstalling(Root) || WindowsUpdateLocation.RequiresRecovery(Root))
             return RemoteUpdateStatus.Busy;
         if (blocked?.Invoke(false) is { } initial) return initial;
-        string state = ReleaseIndex.StateDirectory(Root);
+        if (SettingsService.HasSeparateIdentity != (package.Product == "Osmium Aleafy"))
+            throw new InvalidDataException();
+        string state = SettingsService.IsAleafy
+            ? Path.Combine(SettingsService.GetDefaultDataDirectory(), "WindowsUpdates")
+            : ReleaseIndex.StateDirectory(Root);
         string directory = Path.Combine(state, "installers");
         string gate = UpdateHandoff.LockPath(state);
         ReleaseIndex.RequirePlainPath(gate);

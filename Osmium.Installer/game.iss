@@ -83,6 +83,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 [Run]
 Filename: "{tmp}\MicrosoftEdgeWebView2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "{cm:InstallWebView}"; Flags: runhidden waituntilterminated; Check: NeedsWebView; AfterInstall: CheckWebView
 Filename: "{app}\{#GameExe}"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,{#GameName}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\{#GameExe}"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent runasoriginaluser; Check: IsRemoteUpdate
 
 [UninstallRun]
 Filename: "{app}\{#GameExe}"; Parameters: "--restore-wol"; Flags: runhidden waituntilterminated skipifdoesntexist; Check: OwnsService; RunOnceId: "AleafyWol"
@@ -262,6 +263,11 @@ begin
     SuppressibleMsgBox(CustomMessage('WebViewMissing'), mbInformation, MB_OK, IDOK);
 end;
 
+function IsRemoteUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:OSMIUMREMOTEUPDATE|0}') = '1';
+end;
+
 function GameInUse: Boolean;
 var
   Exe: String;
@@ -279,6 +285,8 @@ begin
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Attempts: Integer;
 begin
   Result := '';
   if CompareText(ExpandConstant('{app}'), ExpandConstant('{autopf}\{#GameName}')) <> 0 then
@@ -289,7 +297,19 @@ begin
   else
   begin
     RestartAfterCancel := OwnsService;
-    if (RestartAfterCancel and not StopOsmiumForInstall) or GameInUse then
+    if RestartAfterCancel and not StopOsmiumForInstall then
+    begin
+      RestoreService;
+      Result := CustomMessage('GameRunning');
+      Exit;
+    end;
+    if IsRemoteUpdate then
+      for Attempts := 1 to 100 do
+      begin
+        if not GameInUse then Break;
+        Sleep(100);
+      end;
+    if GameInUse then
     begin
       RestoreService;
       Result := CustomMessage('GameRunning');

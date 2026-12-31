@@ -88,7 +88,12 @@ internal static partial class StartupWindowsUpdate
         Uri origin, string? language, CancellationToken token, bool inspectOnly = false)
     {
         if (SettingsService.HasSeparateIdentity)
-            return (null, await UpdateService.CheckAleafyAsync(AppVersionInfo.Current, token).ConfigureAwait(false));
+        {
+            var aleafy = await UpdateService.CheckAleafyAsync(AppVersionInfo.Current, token).ConfigureAwait(false);
+            if (!SettingsService.IsAleafy || aleafy?.AleafyInstaller is not { } setup)
+                return (null, aleafy);
+            return (new WindowsUpdatePlan(setup.Version, null, setup), null);
+        }
 
         if (origin.Scheme != Uri.UriSchemeHttps || origin.UserInfo.Length != 0) throw new NotSupportedException();
         string arch = ArchitectureName;

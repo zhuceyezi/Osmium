@@ -48,7 +48,7 @@ public sealed partial class AccountService
             kind = "webauthn",
             device_id = _settings.Identity.DeviceId,
             device_name = _settings.Identity.DeviceName,
-            os_version = Environment.OSVersion.VersionString,
+            os_version = DeviceOsVersion,
             device_secret = _settings.Identity.DeviceSecret
         }, retryOnTransient: false);
 
