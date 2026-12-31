@@ -31,7 +31,8 @@ RestartApplications=no
 OutputDir=installer
 OutputBaseFilename=Osmium-Aleafy-Windows-x64-Setup
 Compression=lzma2/normal
-SolidCompression=yes
+; Keep unchanged payload files byte-identical across releases for differential updates.
+SolidCompression=no
 ShowLanguageDialog=no
 LanguageDetectionMethod=uilanguage
 
@@ -70,6 +71,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "{app}\OsmiumData"; Flags: uninsneveruninstall
 
 [Files]
+Source: "{srcexe}"; DestDir: "{app}"; DestName: "update-base.bin"; Flags: external ignoreversion skipifsourcedoesntexist
 Source: "{#Payload}\*"; DestDir: "{app}"; Excludes: "portable.dat,OsmiumData\*,*.log,*.pdb,*.dmp"; Flags: ignoreversion recursesubdirs
 Source: "{#WebViewSetup}"; DestDir: "{tmp}"; DestName: "MicrosoftEdgeWebView2Setup.exe"; Flags: deleteafterinstall; Check: NeedsWebView
 

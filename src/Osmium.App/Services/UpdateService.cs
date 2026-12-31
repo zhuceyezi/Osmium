@@ -71,7 +71,8 @@ internal static class UpdateService
             return null;
 
         var available = new Version(version.Major, version.Minor, version.Build, revision);
-        if (available <= AppVersionInfo.ParseFourPart(currentVersion)) return null;
+        var installed = AppVersionInfo.ParseFourPart(currentVersion);
+        if (installed == null || available <= installed) return null;
 
         string architecture = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture ==
             System.Runtime.InteropServices.Architecture.Arm64 ? "arm64" : "x64";
@@ -84,13 +85,21 @@ internal static class UpdateService
         var releaseInfo = new UpdateRelease(available.ToString(), release.Body, new() { ["installer"] = download });
         if (asset.Digest is not { } digest || !digest.StartsWith("sha256:", StringComparison.Ordinal) ||
             !ReleaseIndex.IsHash(digest[7..]) || asset.Size is <= 0 or > StartupWindowsUpdate.InstallerLimit)
-            return releaseInfo;
+            throw new JsonException("Missing verified Aleafy installer.");
 
+        string suffix = $".from-r{installed.Revision}.osd";
+        var delta = assets.FirstOrDefault(item => item is { State: "uploaded" } &&
+            item.Name == assetName + suffix && item.DownloadUrl == download + suffix &&
+            item.Size > 0 && item.Size < asset.Size && item.Digest is { } hash &&
+            hash.StartsWith("sha256:", StringComparison.Ordinal) && ReleaseIndex.IsHash(hash[7..]));
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         return releaseInfo with
         {
             AleafyInstaller = new InnoPackage(1, "Osmium Aleafy", "inno", architecture, releaseInfo.Version,
                 download, digest[7..], asset.Size, now, now + 3600)
+            {
+                Delta = delta == null ? null : new InstallerDelta(download + suffix, delta.Digest![7..], delta.Size)
+            }
         };
     }
 

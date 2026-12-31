@@ -12,7 +12,13 @@ namespace Osmium.App.Services;
 internal sealed record WindowsUpdatePlan(string Version, PendingUpdate? Chunks, InnoPackage? Installer);
 
 internal sealed record InnoPackage(int Format, string Product, string Type, string Arch, string Version, string Url,
-    string Sha256, long Size, long Issued, long Expires);
+    string Sha256, long Size, long Issued, long Expires)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal InstallerDelta? Delta { get; init; }
+}
+
+internal sealed record InstallerDelta(string Url, string Sha256, long Size);
 
 internal static partial class StartupWindowsUpdate
 {
@@ -162,7 +168,8 @@ internal static partial class StartupWindowsUpdate
             bool launched = false;
             try
             {
-                await DownloadInstallerAsync(package, path, progress, token);
+                if (!await TryDeltaAsync(package, path, progress, token))
+                    await DownloadInstallerAsync(package, path, progress, token);
                 progress?.Report(new(UpdateStage.CheckInstaller, 0, 0));
                 await using var verified = await OpenVerifiedInstallerAsync(package, path, token);
                 token.ThrowIfCancellationRequested();
@@ -175,7 +182,7 @@ internal static partial class StartupWindowsUpdate
                 using var setup = Process.Start(new ProcessStartInfo(path)
                 {
                     WorkingDirectory = Environment.SystemDirectory,
-                    Arguments = beginRemoteDownload == null ? string.Empty : "/SP- /SILENT /NORESTART /OSMIUMREMOTEUPDATE=1",
+                    Arguments = beginRemoteDownload == null && !SettingsService.IsAleafy ? string.Empty : "/SP- /SILENT /NORESTART /OSMIUMREMOTEUPDATE=1",
                     UseShellExecute = true
                 }) ?? throw new IOException();
                 launched = true;

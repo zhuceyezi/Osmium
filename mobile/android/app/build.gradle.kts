@@ -149,6 +149,8 @@ android {
         }
     }
 
+    if (gameBuild) sourceSets.getByName("release").manifest.srcFile("src/aleafy/AndroidManifest.xml")
+
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("release")

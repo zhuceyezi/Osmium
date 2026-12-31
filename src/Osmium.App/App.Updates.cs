@@ -84,7 +84,7 @@ public partial class App
         ShowUpdateWindow(release);
     }
 
-    internal async Task<ManualUpdateResult> CheckForUpdateManuallyAsync()
+    internal async Task<ManualUpdateResult> CheckForUpdateManuallyAsync(InnoPackage? confirmed = null)
     {
         if (_updateLifetime.IsCancellationRequested || MainWindowInstance is not { } window) return ManualUpdateResult.Failed;
         if (_updateInProgress) return ManualUpdateResult.Busy;
@@ -94,11 +94,15 @@ public partial class App
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_updateLifetime.Token);
             deadline.CancelAfter(TimeSpan.FromSeconds(8));
-            var result = await StartupWindowsUpdate.GetOfferAsync(Engine.AccountService.GetServiceBaseUri(),
-                LocalizationService.ActiveLanguage, deadline.Token);
+            if (confirmed != null && confirmed.Expires <= DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 60)
+                confirmed = null;
+            (WindowsUpdatePlan? Plan, UpdateRelease? Manual) result = confirmed != null
+                ? (new WindowsUpdatePlan(confirmed.Version, null, confirmed), null)
+                : await StartupWindowsUpdate.GetOfferAsync(Engine.AccountService.GetServiceBaseUri(),
+                    LocalizationService.ActiveLanguage, deadline.Token);
             if (result.Plan is { } offer)
             {
-                var decision = await TryManualUpdateAsync(window, offer);
+                var decision = await TryManualUpdateAsync(window, offer, confirmed != null);
                 handedOff = decision == ManualUpdateResult.HandedOff;
                 if (handedOff) window.ForceExit();
                 return decision;
@@ -125,7 +129,7 @@ public partial class App
         }
     }
 
-    private async Task<ManualUpdateResult> TryManualUpdateAsync(MainWindow window, WindowsUpdatePlan offer)
+    private async Task<ManualUpdateResult> TryManualUpdateAsync(MainWindow window, WindowsUpdatePlan offer, bool confirmed)
     {
         if (GetUpdateBlocker(false) != null) return ManualUpdateResult.Busy;
         CloseUpdateAnnouncement();
@@ -133,7 +137,7 @@ public partial class App
             (window.Content as FrameworkElement)?.ActualTheme ?? ElementTheme.Default, false, _updateLifetime.Token, ApplyAsync);
         try
         {
-            var decision = await progress.ShowAsync(false);
+            var decision = await progress.ShowAsync(false, confirmed);
             return decision == UpdateDecision.HandedOff ? ManualUpdateResult.HandedOff : ManualUpdateResult.Cancelled;
         }
         finally { progress.Close(); }
@@ -198,7 +202,7 @@ public partial class App
         try
         {
             var window = new UpdateAnnouncementWindow(release,
-                (MainWindowInstance?.Content as FrameworkElement)?.ActualTheme, () => _ = CheckForUpdateManuallyAsync());
+                (MainWindowInstance?.Content as FrameworkElement)?.ActualTheme, () => _ = CheckForUpdateManuallyAsync(release.AleafyInstaller));
             _updateWindow = window;
             window.Closed += (_, _) =>
             {

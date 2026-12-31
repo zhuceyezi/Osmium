@@ -10,8 +10,11 @@ class MobileUpdate {
     this.version,
     this.announcementId,
     this.notes,
-    this.downloadUri,
-  );
+    this.downloadUri, {
+    this.install,
+  });
+
+  final Map<String, dynamic>? install;
 
   final String version;
   final String announcementId;
@@ -66,7 +69,14 @@ class MobileUpdateService {
     }
     final response = await _client.get<Map<String, dynamic>>(
       '$effectiveBase/api/update',
-      queryParameters: {'platform': isHarmonyOS ? 'harmonyos' : isIos ? 'ios' : 'android', 'lang': 'zh-CN'},
+      queryParameters: {
+        'platform': isHarmonyOS
+            ? 'harmonyos'
+            : isIos
+            ? 'ios'
+            : 'android',
+        'lang': 'zh-CN',
+      },
       options: isIos
           ? Options(validateStatus: (status) => status == 200 || status == 400)
           : null,
@@ -102,7 +112,11 @@ class MobileUpdateService {
 
     final downloads = release['downloads'];
     final link = downloads is Map<String, dynamic>
-        ? downloads[isHarmonyOS ? 'hap' : isIos ? 'ipa' : 'apk']
+        ? downloads[isHarmonyOS
+              ? 'hap'
+              : isIos
+              ? 'ipa'
+              : 'apk']
         : null;
     final uri = link is String ? Uri.tryParse(link) : null;
     final notes = release['notes'];
@@ -152,23 +166,39 @@ class MobileUpdateService {
       '/$repo/releases/download/$tag/$apk',
     );
     final assets = release?['assets'];
-    if (assets is! List ||
-        !assets.any(
-          (asset) =>
-              asset is Map<String, dynamic> &&
-              asset['name'] == apk &&
-              asset['state'] == 'uploaded' &&
-              asset['browser_download_url'] == download.toString(),
-        )) {
+    if (assets is! List) return null;
+    Map<String, dynamic>? findAsset(String name, int limit) {
+      final url = download.resolve(name).toString();
+      for (final asset in assets.whereType<Map<String, dynamic>>()) {
+        final size = asset['size'];
+        final digest = asset['digest'];
+        if (asset['name'] == name &&
+            asset['state'] == 'uploaded' &&
+            asset['browser_download_url'] == url &&
+            size is int &&
+            size > 0 &&
+            size <= limit &&
+            digest is String &&
+            RegExp(r'^sha256:[a-f0-9]{64}$').hasMatch(digest)) {
+          return {'url': url, 'size': size, 'hash': digest.substring(7)};
+        }
+      }
       return null;
     }
 
+    final full = findAsset(apk, 200000000);
+    if (full == null) throw const FormatException('Missing verified APK');
+    final delta = findAsset(
+      '$apk.from-r$installedVersionCode.osd',
+      (full['size'] as int) - 1,
+    );
     final notes = release?['body'];
     return MobileUpdate(
       '$version+$build',
       'aleafy:$build',
       notes is String ? notes.trim() : '',
       download,
+      install: {'build': build, 'full': full, 'delta': delta},
     );
   }
 }

@@ -16,6 +16,10 @@
 
 **检查更新**时，Windows 安装版和 Android 只接受 `zhuceyezi/Osmium` 以 `game` 为目标分支发布的 Aleafy 正式版。Windows 在安装前核对 GitHub 提供的 SHA-256、文件大小、产品描述和版本。Linux 读取同一分支的版本清单，通过 aleafy 软件源更新。
 
+从 r18 起，Windows 安装版和 Android 正式版可在应用内点「立即更新」。Windows 确认管理员权限后自动安装并重新启动应用。Android 首次需允许安装此来源的应用，按系统提示确认安装，完成后可点「打开」。从旧版首次升级仍走旧版的更新流程。
+
+客户端优先使用当前版本对应的差分包，找不到或校验失败时自动下载完整包。Windows 安装目录中的 `update-base.bin` 是差分所需的原安装包，Android 直接复用已安装 APK。两端均校验最终文件的 SHA-256，Android 还会检查包名、签名和版本。
+
 **远程更新**时，选择设备菜单里的「检查更新」或「下载并安装更新」。被控端需要运行支持 Aleafy 标识的 Windows 安装版。首次从 r16 正式版升级时，请在被控端手动覆盖安装。安装过程可能需要在被控端确认 Windows 管理员权限提示。
 
 **手动升级**前，从系统托盘退出 Aleafy，运行新的安装程序。卸载会保留设备信息及共享驱动。分发时只发送安装包，避免泄露设备信息。便携 ZIP 可解压后运行 `Osmium.exe`，请保留 `portable.dat`，需要系统服务时使用正式安装版。
@@ -50,6 +54,8 @@ cd Osmium
 | Android 双架构正式包 | `.\build.ps1 android` | `./build.sh android` |
 | 本机桌面版和 Android 正式包 | `.\build.ps1 all` | `./build.sh all` |
 | Android 双架构调试包 | `.\build.ps1 android --debug-apk` | `./build.sh android --debug-apk` |
+
+发布差分包时，构建命令追加 `--delta-from 上版成品目录`，或在所有签名完成后执行 `python3 scripts/aleafy_delta.py 上版成品目录 本版成品目录`。将生成的 `.osd` 和对应的完整安装包一同上传至同一个 Release。节省不足 10% 时只发布完整包。
 
 两端都需要 Git 和 Python 3.9+。第一次构建会联网下载依赖，Linux 和 Android 会自动初始化 mbedTLS 子模块。追加 `--check` 可先检查命令和签名配置入口。版本读取自 `aleafy-release.json`。成品放在仓库根目录的 `dist/`，重复构建会覆盖同名文件。脚本只做本地构建。Flutter 会重新生成 mac 和 mobile 下的 lib/l10n/generated 本地化文件，构建后 Git 可能显示这些文件有变化。
 

@@ -9,6 +9,8 @@ import subprocess
 import sys
 import tempfile
 
+from aleafy_delta import generate
+
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS = sys.platform == "win32"
 RELEASE = json.loads((ROOT / "aleafy-release.json").read_text(encoding="utf-8"))
@@ -85,13 +87,16 @@ def android(stage, debug):
         shutil.copyfile(apk, stage / name)
 
 
-def package(build, *options):
+def package(build, *options, delta_from=None):
     # A failed APK build should leave the desktop package usable.
     with tempfile.TemporaryDirectory(dir=OUTPUT) as temp:
         stage = Path(temp)
         build(stage, *options)
         for artifact in stage.iterdir():
-            print("Built", artifact.replace(OUTPUT / artifact.name))
+            final = artifact.replace(OUTPUT / artifact.name)
+            print("Built", final)
+            if delta_from:
+                generate(delta_from, final)
 
 
 def main():
@@ -101,7 +106,10 @@ def main():
     parser.add_argument("--generic", action="store_true", help="Linux test build without Zen 4 flags")
     parser.add_argument("--debug-apk", action="store_true", help="use Android debug build and test key")
     parser.add_argument("--check", action="store_true", help="check build commands and signing configuration only")
+    parser.add_argument("--delta-from", type=Path, help="directory of previous signed APKs and Windows Setup")
     args = parser.parse_args()
+    if args.delta_from and not args.delta_from.is_dir():
+        parser.error("--delta-from requires a previous release directory")
     desktop = args.target != "android"
     apk = args.target != "desktop"
     if not WINDOWS and sys.platform != "linux":
@@ -142,11 +150,11 @@ def main():
     OUTPUT.mkdir(exist_ok=True)
     if desktop:
         if WINDOWS:
-            package(windows)
+            package(windows, delta_from=args.delta_from)
         else:
             package(linux, args.generic)
     if apk:
-        package(android, args.debug_apk)
+        package(android, args.debug_apk, delta_from=args.delta_from)
 
 
 if __name__ == "__main__":

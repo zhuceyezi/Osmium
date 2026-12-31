@@ -6,9 +6,9 @@
         <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
         <RootNamespace>Osmium.App</RootNamespace>
         <AssemblyName>Osmium</AssemblyName>
-        <Version>1.4.1.17</Version>
+        <Version>1.4.1.18</Version>
         <AssemblyVersion>1.4.1.0</AssemblyVersion>
-        <FileVersion>1.4.1.17</FileVersion>
+        <FileVersion>1.4.1.18</FileVersion>
         <Product>Osmium Aleafy</Product>
         <Description>Osmium Aleafy</Description>
         <Copyright>Copyright © Osmium Development Team</Copyright>

@@ -235,6 +235,9 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        if (BuildConfig.OSMIUM_ALEAFY && !BuildConfig.DEBUG) {
+            ApkUpdate(this, flutterEngine.dartExecutor.binaryMessenger)
+        }
         crashDiagnostics = NativeCrashDiagnostics(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
 
         vpnStatus = VpnStatusStream(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
