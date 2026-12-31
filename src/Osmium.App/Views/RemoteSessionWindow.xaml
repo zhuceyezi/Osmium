@@ -568,6 +568,7 @@
                                                      Tag="1" Click="KeyboardMappingMenuItem_Click" />
                                 <MenuFlyoutSeparator />
                                 <ToggleMenuFlyoutItem x:Name="VirtualKeyboardMenuItem" Click="VirtualKeyboardMenuItem_Click" />
+                                <MenuFlyoutItem x:Name="ShortcutRoutingMenuItem" Click="ShortcutRoutingMenuItem_Click" />
                                 <MenuFlyoutItem x:Name="SendKeyboardTextMenuItem" Click="SendKeyboardTextMenuItem_Click" />
                             </MenuFlyoutSubItem>
 
@@ -578,6 +579,7 @@
                                 <ToggleMenuFlyoutItem x:Name="VirtualSpeakerMenuItem"
                                                       Click="VirtualAudioMenuItem_Click" />
                                 <ToggleMenuFlyoutItem x:Name="VirtualMicMenuItem" Click="VirtualAudioMenuItem_Click" />
+                                <ToggleMenuFlyoutItem x:Name="ForwardMicMenuItem" Click="VirtualAudioMenuItem_Click" />
                                 <MenuFlyoutSeparator />
                                 <controls:VolumeSliderMenuItem x:Name="OutputVolumeSliderItem"
                                                                Style="{StaticResource VolumeSliderMenuItemStyle}"
@@ -585,7 +587,19 @@
                                 <ToggleMenuFlyoutItem x:Name="MuteOutputMenuItem"
                                                       Click="MuteOutputMenuItem_Click" />
                                 <MenuFlyoutSeparator />
-                                <MenuFlyoutSubItem x:Name="MenuSubLocalMic" />
+                                <MenuFlyoutSubItem x:Name="MenuSubLocalMic">
+                                    <ToggleMenuFlyoutItem x:Name="LocalMonitorMenuItem" Click="VirtualAudioMenuItem_Click" />
+                                    <MenuFlyoutItem x:Name="LocalMicStatusItem" IsEnabled="False" />
+                                    <MenuFlyoutItem x:Name="RefreshMicMenuItem" Click="RefreshMicMenuItem_Click">
+                                        <MenuFlyoutItem.Icon>
+                                            <SymbolIcon Symbol="Refresh" />
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                    <MenuFlyoutItem x:Name="RetryMicMenuItem" Visibility="Collapsed" Click="RetryMicMenuItem_Click" />
+                                    <MenuFlyoutItem x:Name="MicPrivacyMenuItem" Click="MicSettingsMenuItem_Click" />
+                                    <MenuFlyoutItem x:Name="MicSoundMenuItem" Click="MicSettingsMenuItem_Click" />
+                                    <MenuFlyoutSeparator x:Name="LocalMicDevicesSeparator" />
+                                </MenuFlyoutSubItem>
                             </MenuFlyoutSubItem>
 
                             <MenuFlyoutItem x:Name="InkMenuItem" Click="StartInk_Click">
@@ -617,6 +631,8 @@
                                                 Click="OpenTaskManager_Click" />
                                 <MenuFlyoutItem x:Name="LockPinMenuItem" Visibility="Collapsed"
                                                 Click="LockPinMenuItem_Click" />
+                                <ToggleMenuFlyoutItem x:Name="SignOutAfterSessionMenuItem" IsEnabled="False"
+                                                      Click="SignOutAfterSessionMenuItem_Click" />
                                 <MenuFlyoutItem x:Name="ShellAssistanceMenuItem"
                                                 Click="OpenShellAssistance_Click" />
                                 <MenuFlyoutItem x:Name="PrivacyScreenMenuItem"

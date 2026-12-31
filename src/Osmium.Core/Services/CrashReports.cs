@@ -6,7 +6,7 @@ using Osmium.Core.Helpers;
 
 namespace Osmium.Core.Services;
 
-public static class CrashReports
+public static partial class CrashReports
 {
     private static readonly string Root = Path.Combine(SettingsService.IsAleafy
         ? SettingsService.GetDefaultDataDirectory() : SettingsService.GetLocalApplicationDirectory(), "Diagnostics");
@@ -84,7 +84,9 @@ public static class CrashReports
 
     private static void Stop()
     {
+        EndTracking();
         _owner = null;
+        Trail.Clear();
         _failures = 0;
         _retryAt = 0;
         _single = false;
@@ -111,7 +113,7 @@ public static class CrashReports
                 _owner = owner;
                 DpapiStorageHelper.WriteBytesAtomic(Subject, Encoding.ASCII.GetBytes(owner));
                 Timer.Change(8000 + Random.Shared.Next(8000), Timeout.Infinite);
-                if (NativeCrashHistory.Register(LaunchFile, owner) is { } previous)
+                if (NativeCrashHistory.Register(LaunchFile, owner, out _launch) is { } previous)
                 {
                     var token = _run.Token;
                     _ = Task.Run(() => ImportNative(owner, previous, token));
@@ -126,6 +128,7 @@ public static class CrashReports
         if (!Monitor.TryEnter(Gate)) return;
         try
         {
+            EndTracking();
             if (_owner is { } owner && NativeCrashHistory.Read(LaunchFile, owner)?.Pid == Environment.ProcessId)
                 File.Delete(LaunchFile);
         }
@@ -163,9 +166,10 @@ public static class CrashReports
             if (!Enabled || CaptureOwner() is not { } owner) return;
             long minute = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 60;
             if (_minute != minute) { _minute = minute; _count = 0; }
-            if (stage == "TaskScheduler.UnobservedTaskException" && ++_count > 5) return;
-            Save(owner, CrashEvent.Encode(stage, exception, startup, platformMessage));
-            if (stage != "TaskScheduler.UnobservedTaskException") EndLaunch();
+            bool fatal = stage is not ("TaskScheduler.UnobservedTaskException" or "WinUI.Resource");
+            if (!fatal && ++_count > 5) return;
+            Save(owner, CrashEvent.Encode(stage, exception, startup, platformMessage, fatal, SnapshotTrail()));
+            if (fatal) EndLaunch();
         }
         catch {}
         finally

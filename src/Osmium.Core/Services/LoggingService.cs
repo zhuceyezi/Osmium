@@ -8,6 +8,7 @@ public sealed class LoggingService : IDisposable
     private readonly string _logDir;
     private readonly string _logFilePath;
     private StreamWriter? _writer;
+    private long _retryWriterAt;
     private bool _disposed;
     private readonly object _lock = new();
     private readonly object _metricLock = new();
@@ -35,24 +36,35 @@ public sealed class LoggingService : IDisposable
         }
     }
 
-    private void OpenWriterLocked()
+    private void OpenWriterLocked(FileMode mode = FileMode.Create)
     {
+        FileStream? stream = null;
         try
         {
             Directory.CreateDirectory(_logDir);
-            var fs = new FileStream(_logFilePath, FileMode.Create, FileAccess.Write, FileShare.Read);
-            _writer = new StreamWriter(fs, new UTF8Encoding(false)) { AutoFlush = true };
+            stream = new FileStream(_logFilePath, mode, FileAccess.Write, FileShare.Read);
+            _writer = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true };
         }
         catch
         {
+            try { stream?.Dispose(); }
+            catch (IOException) {}
             _writer = null;
+            _retryWriterAt = Environment.TickCount64 + 30000;
         }
     }
 
     public void Info(string message) => Write("INFO", message);
     public void Warn(string message) => Write("WARN", message);
     public void Error(string message) => Write("ERROR", message);
-    public void RawNative(string message) => Write("NATIVE", message);
+
+    public void RawNative(string message)
+    {
+        try { CrashReports.TrackNative(message); }
+        catch {}
+        try { Write("NATIVE", message); }
+        catch {}
+    }
 
     internal void RecordSessionMetric(string message)
     {
@@ -67,11 +79,7 @@ public sealed class LoggingService : IDisposable
                 lock (_lock)
                 {
                     if (_disposed || _logGeneration != generation) return;
-                    try
-                    {
-                        _writer?.WriteLine($"{DateTime.Now:HH:mm:ss.fff} [INFO] {message}");
-                    }
-                    catch (IOException) { }
+                    WriteLineLocked($"{DateTime.Now:HH:mm:ss.fff} [INFO] {message}");
                 }
             }, TaskScheduler.Default);
         }
@@ -134,15 +142,7 @@ public sealed class LoggingService : IDisposable
             if (_disposed) return (0, 0);
             Interlocked.Increment(ref _logGeneration);
 
-            try
-            {
-                _writer?.Dispose();
-            }
-            catch
-            {
-            }
-
-            _writer = null;
+            CloseWriterLocked();
 
             try
             {
@@ -193,6 +193,25 @@ public sealed class LoggingService : IDisposable
         return (deletedFiles, freedBytes);
     }
 
+    private void WriteLineLocked(string line)
+    {
+        if (_writer == null && Environment.TickCount64 >= _retryWriterAt) OpenWriterLocked(FileMode.Append);
+        try { _writer?.WriteLine(line); }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or UnauthorizedAccessException)
+        {
+            _retryWriterAt = Environment.TickCount64 + 30000;
+            CloseWriterLocked();
+        }
+    }
+
+    private void CloseWriterLocked()
+    {
+        var writer = _writer;
+        _writer = null;
+        try { writer?.Dispose(); }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or UnauthorizedAccessException) {}
+    }
+
     private void Write(string level, string message)
     {
         string line = $"{DateTime.Now:HH:mm:ss.fff} [{level}] {message}";
@@ -206,7 +225,7 @@ public sealed class LoggingService : IDisposable
         {
             if (!_disposed)
             {
-                _writer?.WriteLine(line);
+                WriteLineLocked(line);
             }
         }
 
@@ -242,8 +261,7 @@ public sealed class LoggingService : IDisposable
         lock (_lock)
         {
             _disposed = true;
-            _writer?.Dispose();
-            _writer = null;
+            CloseWriterLocked();
         }
     }
 }

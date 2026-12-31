@@ -231,8 +231,9 @@ public sealed partial class RemoteSessionWindow : Window
         if ((bf & 0x0800) != 0) SendMouseWheelInput((short)rm.ButtonData, 0);
     }
 
-    private static void ForwardRawButtons(IntPtr handle, ushort bf)
+    private void ForwardRawButtons(IntPtr handle, ushort bf)
     {
+        if ((bf & 0x0155) != 0) UseDeferredModifiers(remote: true, pointer: true);
         if ((bf & 0x0001) != 0) NativeMethods.Osmium_ClientSendMouseButton(handle, 1, 1);
         if ((bf & 0x0002) != 0) NativeMethods.Osmium_ClientSendMouseButton(handle, 1, 0);
         if ((bf & 0x0004) != 0) NativeMethods.Osmium_ClientSendMouseButton(handle, 3, 1);

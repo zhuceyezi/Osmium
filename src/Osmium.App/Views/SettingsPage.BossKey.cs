@@ -7,6 +7,9 @@ namespace Osmium.App.Views;
 
 public sealed partial class SettingsPage
 {
+    private async void SystemKeysButton_Click(object sender, RoutedEventArgs args) =>
+        await KeyboardRoutingDialog.ShowAsync(this);
+
     private void UpdateBossKeyText()
     {
         var settings = App.Engine.SettingsService.Settings;

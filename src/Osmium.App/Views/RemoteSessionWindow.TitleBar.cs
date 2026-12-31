@@ -855,70 +855,6 @@ public sealed partial class RemoteSessionWindow : Window
             _enableYuv444 ? 1 : 0);
     }
 
-    private void RefreshLocalMicList()
-    {
-        if (IsViewOnly) return;
-        bool prev = _isUpdatingUi;
-        _isUpdatingUi = true;
-        try
-        {
-            var buf = new OsmiumAudioDeviceInfo[16];
-            int count = NativeMethods.Osmium_EnumMicDevices(buf, buf.Length);
-            _localMicDevices = buf.Take(count).ToList();
-
-            MenuSubLocalMic.Items.Clear();
-            int sel = -1;
-            for (int i = 0; i < _localMicDevices.Count; i++)
-            {
-                var mic = _localMicDevices[i];
-                if (!string.IsNullOrEmpty(_selectedLocalMicId) && mic.Id == _selectedLocalMicId)
-                {
-                    sel = i;
-                }
-                else if (sel < 0 && mic.IsDefault != 0)
-                {
-                    sel = i;
-                }
-            }
-
-            if (_localMicDevices.Count == 0)
-            {
-                MenuSubLocalMic.Items.Add(new MenuFlyoutItem
-                {
-                    Text = LocalizationService.GetString("Session_NoLocalMic"),
-                    IsEnabled = false
-                });
-                VirtualMicMenuItem.IsEnabled = false;
-            }
-            else
-            {
-                VirtualMicMenuItem.IsEnabled = true;
-                int chosenIdx = Math.Max(0, sel);
-                _selectedLocalMicId = _localMicDevices[chosenIdx].Id;
-
-                for (int i = 0; i < _localMicDevices.Count; i++)
-                {
-                    var mic = _localMicDevices[i];
-                    var item = new RadioMenuFlyoutItem
-                    {
-                        Text = mic.IsDefault != 0
-                            ? LocalizationService.Format("Session_MicDefaultFmt", mic.Name)
-                            : mic.Name,
-                        GroupName = "LocalMicGroup",
-                        Tag = mic.Id,
-                        IsChecked = i == chosenIdx
-                    };
-                    item.Click += LocalMicMenuItem_Click;
-                    MenuSubLocalMic.Items.Add(item);
-                }
-            }
-        }
-        finally
-        {
-            _isUpdatingUi = prev;
-        }
-    }
-
     private bool IsVirtualMouseEngagedNow => _mouseMode == 1;
 
     private bool CanUseRemoteCursor
@@ -999,6 +935,7 @@ public sealed partial class RemoteSessionWindow : Window
     {
         if (_isClosed || _remoteSessionEnded || _sessionMutuallyEstablished) return;
         _sessionMutuallyEstablished = true;
+        SyncSignOutMenu();
         if (_firstVideoFrameSeen && !_launchArgs.IsLan) App.MainWindowInstance?.RefreshControlStatus();
         if (_launchArgs.IsLan && !IsViewOnly) StartAuxTransferAfterSessionReady();
         if (!_sessionClock.IsRunning) _sessionClock.Restart();

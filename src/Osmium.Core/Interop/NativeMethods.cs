@@ -310,6 +310,31 @@ public enum OsmiumMicState
     Capturing
 }
 
+public enum OsmiumMicEndpoint
+{
+    Off,
+    Pending,
+    Ready
+}
+
+public enum OsmiumMicHostError
+{
+    None,
+    Rejected,
+    TimedOut
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct OsmiumMicStatus
+{
+    public OsmiumMicState LocalState;
+    public OsmiumMicEndpoint HostState;
+    public int Forwarding;
+    public int PeakPercent;
+    public int LocalError;
+    public OsmiumMicHostError HostError;
+}
+
 internal enum OsmiumHostAudioMode
 {
     Disabled = 0,
@@ -594,6 +619,15 @@ public static partial class NativeMethods
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int Osmium_PollGamepadState(int joystickIndex, out OsmiumGamepadLiveState outState);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_PollGamepadForId(int instanceId, out OsmiumGamepadLiveState raw,
+        out OsmiumGamepadLiveState mapped);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static unsafe partial int Osmium_GetGamepadMappingForId(int instanceId, byte* output, int capacity);
 
     [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -945,6 +979,21 @@ public static partial class NativeMethods
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial OsmiumMicState Osmium_ClientGetMicState(IntPtr clientHandle);
+
+    public static bool SupportsMicRouting => MicRoutingAvailable.Value;
+
+    private static readonly Lazy<bool> MicRoutingAvailable = new(() =>
+        NativeLibrary.TryGetExport(EngineModule.Value, nameof(Osmium_ClientConfigureMic), out _) &&
+        NativeLibrary.TryGetExport(EngineModule.Value, nameof(Osmium_ClientGetMicStatus), out _));
+
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientConfigureMic(IntPtr clientHandle, int virtualSpeaker,
+        int virtualMic, int localMonitor, int forward, string? localMicDeviceId, int refreshHost);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_ClientGetMicStatus(IntPtr clientHandle, out OsmiumMicStatus status);
 
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]

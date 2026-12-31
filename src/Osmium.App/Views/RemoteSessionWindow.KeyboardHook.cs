@@ -13,7 +13,7 @@ public sealed partial class RemoteSessionWindow
         private const uint ControlSides = 0x0C;
         private static readonly ushort[] ModifierKeys = [0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C];
 
-        private sealed record Capture(int Activation, bool Forward);
+        private sealed record Capture(int Activation, bool Forward, ShortcutPolicy Policy);
 
         private readonly RemoteSessionWindow _window;
         private readonly IntPtr _hwnd;
@@ -22,8 +22,9 @@ public sealed partial class RemoteSessionWindow
         private readonly DispatcherQueue _hookQueue;
         private readonly LowLevelKeyboardProc _callback;
         private readonly Dictionary<ushort, Capture> _remoteKeys = new();
+        private readonly HashSet<ushort> _localKeys = new();
         private readonly HashSet<ushort> _shortcutKeys = new();
-        private readonly long[] _injectedEdges = new long[512];
+        private readonly long[] _passThroughEdges = new long[512];
         private volatile Capture? _capture;
         private volatile bool _disposed;
         private volatile uint _modifierSides;
@@ -47,8 +48,8 @@ public sealed partial class RemoteSessionWindow
         public bool IsControlDown => _capture is { } capture &&
             Volatile.Read(ref _observedActivation) == capture.Activation && (_modifierSides & ControlSides) != 0;
 
-        public bool WasInjected(ushort vk, bool down, uint time) =>
-            Volatile.Read(ref _injectedEdges[EdgeIndex(vk, down)]) == (long)time + 1;
+        public bool WasPassedThrough(ushort vk, bool down, uint time) =>
+            Volatile.Read(ref _passThroughEdges[EdgeIndex(vk, down)]) == (long)time + 1;
 
         public void SetCapture(bool acceptShortcuts, bool forward)
         {
@@ -60,9 +61,9 @@ public sealed partial class RemoteSessionWindow
                 _hookQueue.TryEnqueue(Uninstall);
                 return;
             }
-            if (previous?.Forward == forward) return;
+            if (previous?.Forward == forward && previous.Policy == _window._shortcutPolicy) return;
 
-            _capture = new Capture(previous?.Activation ?? ++_activation, forward);
+            _capture = new Capture(++_activation, forward, _window._shortcutPolicy);
             if (previous == null || forward)
             {
                 _nextRecovery = Environment.TickCount64 + 1000;
@@ -75,7 +76,7 @@ public sealed partial class RemoteSessionWindow
             long now = Environment.TickCount64;
             if (_disposed || _capture is not { Forward: true } || now < _nextRecovery) return;
             _nextRecovery = now + 1000;
-            _capture = new Capture(++_activation, Forward: true);
+            _capture = new Capture(++_activation, true, _window._shortcutPolicy);
             _window.ReleaseSessionKeyboard();
             _hookQueue.TryEnqueue(Install);
         }
@@ -128,13 +129,18 @@ public sealed partial class RemoteSessionWindow
 
             var input = Marshal.PtrToStructure<KbdLlHookStruct>(lParam);
             if (input.VkCode is 0 or >= 255) return false;
-            if (input.ScanCode == AltGrSyntheticControl) return capture.Forward;
+            if (input.ScanCode == AltGrSyntheticControl)
+            {
+                if (capture.Forward && capture.Policy.SendsModifier(0xA5)) return true;
+                Volatile.Write(ref _passThroughEdges[EdgeIndex(0xA2, down)], (long)input.Time + 1);
+                return false;
+            }
             bool extended = (input.Flags & Extended) != 0;
             ushort code = (ushort)(input.ScanCode & 0xff);
             ushort vk = ResolveExactVk((ushort)input.VkCode, code, extended);
             if ((input.Flags & Injected) != 0)
             {
-                Volatile.Write(ref _injectedEdges[EdgeIndex(vk, down)], (long)input.Time + 1);
+                Volatile.Write(ref _passThroughEdges[EdgeIndex(vk, down)], (long)input.Time + 1);
                 return false;
             }
 
@@ -143,6 +149,12 @@ public sealed partial class RemoteSessionWindow
             ushort id = GetKeyboardKeyId(scan, vk);
             uint modifiers = TrackModifier(vk, down);
             if (down ? _shortcutKeys.Contains(id) : _shortcutKeys.Remove(id)) return true;
+            if (down ? _localKeys.Contains(id) : _localKeys.Remove(id))
+            {
+                Volatile.Write(ref _passThroughEdges[EdgeIndex(vk, down)], (long)input.Time + 1);
+                if (!down && IsShortcutModifier(vk)) QueueLocalEdge(capture, scan, vk, down);
+                return false;
+            }
 
             if (_remoteKeys.TryGetValue(id, out Capture? pressed))
             {
@@ -155,6 +167,13 @@ public sealed partial class RemoteSessionWindow
             {
                 _shortcutKeys.Add(id);
                 return true;
+            }
+            if (capture.Forward && down && capture.Policy.PassToWindows(vk, modifiers))
+            {
+                _localKeys.Add(id);
+                Volatile.Write(ref _passThroughEdges[EdgeIndex(vk, down)], (long)input.Time + 1);
+                QueueLocalEdge(capture, scan, vk, down);
+                return false;
             }
             if (vk == NumLockVirtualKey || (modifiers == 0 && UsesNumLockState(scan, vk))) return false;
             if (!capture.Forward || (!down && vk != PrintScreenVirtualKey)) return false;
@@ -175,12 +194,18 @@ public sealed partial class RemoteSessionWindow
             });
         }
 
+        private void QueueLocalEdge(Capture capture, ushort scan, ushort vk, bool down) =>
+            _windowQueue.TryEnqueue(DispatcherQueuePriority.High, () =>
+            {
+                if (ReferenceEquals(_capture, capture)) _window.RouteLocalKey(scan, vk, down);
+            });
+
         private bool QueueKey(Capture capture, ushort scan, ushort vk, bool down, bool tap = false) =>
             _windowQueue.TryEnqueue(DispatcherQueuePriority.High, () =>
             {
                 if (!ReferenceEquals(_capture, capture)) return;
-                if (tap) _window.ForwardKeyboardEdge(scan, vk, down: true);
-                _window.ForwardKeyboardEdge(scan, vk, down);
+                if (tap) _window.ForwardRoutedKey(scan, vk, down: true);
+                _window.ForwardRoutedKey(scan, vk, down);
             });
 
         private void PrepareCapture(Capture capture)
@@ -188,6 +213,7 @@ public sealed partial class RemoteSessionWindow
             if (_observedActivation == capture.Activation) return;
             _modifierSides = 0;
             _remoteKeys.Clear();
+            _localKeys.Clear();
             _shortcutKeys.Clear();
             Volatile.Write(ref _observedActivation, capture.Activation);
         }

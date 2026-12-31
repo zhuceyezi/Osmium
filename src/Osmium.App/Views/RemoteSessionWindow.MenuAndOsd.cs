@@ -572,14 +572,15 @@ public sealed partial class RemoteSessionWindow : Window
         UseRelayMenuItem.Visibility = IsLanVideo ? Visibility.Collapsed : Visibility.Visible;
         UseRelayMenuItem.IsChecked = IsUsingVideoRelay;
         UseRelayMenuItem.IsEnabled = !IsLanVideo && !_relaySwitchPending;
-        AutomaticRelayFallbackMenuItem.Visibility = !IsLanVideo && _launchArgs.CanAutomaticallyUseRelay
+        AutomaticRelayFallbackMenuItem.Visibility = !IsLanVideo && _launchArgs.CanAutomaticallyUseRelay &&
+            !_videoRoutePinned
             ? Visibility.Visible : Visibility.Collapsed;
         AutomaticRelayFallbackMenuItem.IsChecked = App.Engine.SettingsService.Settings.AutomaticRelayFallback;
     }
 
     private void AutomaticRelayFallbackMenuItem_Click(object sender, RoutedEventArgs e)
     {
-        if (_isClosed || _remoteSessionEnded || IsLanVideo || !_launchArgs.CanAutomaticallyUseRelay) return;
+        if (_isClosed || _remoteSessionEnded || IsLanVideo || _videoRoutePinned || !_launchArgs.CanAutomaticallyUseRelay) return;
         App.Engine.Coordinator.SetAutomaticRelayFallback(AutomaticRelayFallbackMenuItem.IsChecked);
         UpdateRelayMenuItems();
     }
@@ -627,7 +628,7 @@ public sealed partial class RemoteSessionWindow : Window
             {
                 applied = NativeMethods.Osmium_GetTransportRoute(_launchArgs.Transport) == 4;
                 if (!applied) NativeMethods.Osmium_SetTransportRelayPreference(_launchArgs.Transport, 0);
-                else if (Continuation != null) Continuation.Recovery.RelayPinned = true;
+                else PinVideoRoute(SessionRouteSelection.Relay);
             }
         }
         catch (EntryPointNotFoundException)
@@ -646,7 +647,15 @@ public sealed partial class RemoteSessionWindow : Window
         }
     }
 
-    // The choice made in the session overrides the relay-only setting and earlier automatic fallbacks.
+    private bool _videoRoutePinned;
+
+    private void PinVideoRoute(SessionRouteSelection selection)
+    {
+        _videoRoutePinned = true;
+        _launchArgs.PinVideoRoute?.Invoke(selection);
+        if (Continuation != null) Continuation.Recovery.RouteSelection = selection;
+    }
+
     private async Task LeaveVideoRelayAsync()
     {
         _relaySwitchPending = true;
@@ -656,7 +665,6 @@ public sealed partial class RemoteSessionWindow : Window
         bool switched = false;
         try
         {
-            if (Continuation != null) Continuation.Recovery.RelayPinned = false;
             _launchArgs.ArmDirectUpgrade?.Invoke();
             int route = NativeMethods.Osmium_SetTransportRelayPreference(_launchArgs.Transport, 3);
             for (int attempt = 0; attempt < 80 && route == 4; ++attempt)
@@ -666,6 +674,9 @@ public sealed partial class RemoteSessionWindow : Window
                 route = NativeMethods.Osmium_GetTransportRoute(_launchArgs.Transport);
             }
             switched = route is not (0 or 4);
+            if (switched) PinVideoRoute(SessionRouteSelection.Direct);
+            else if (_videoRoutePinned || _launchArgs.RelayOnly)
+                NativeMethods.Osmium_SetTransportRelayPreference(_launchArgs.Transport, 1);
         }
         catch (EntryPointNotFoundException)
         {
@@ -1468,66 +1479,6 @@ public sealed partial class RemoteSessionWindow : Window
         ReleaseCursorCapture(manualPause: true);
     }
 
-    private void UpdateMicMenuItem()
-    {
-        VirtualMicMenuItem.IsChecked = _micState == OsmiumMicState.Capturing;
-        VirtualMicMenuItem.Text = LocalizationService.GetString(_micState == OsmiumMicState.Pending
-            ? "Session_CancelVirtualMicRequest"
-            : "Session_VirtualMic");
-    }
-
-    private void RequestVirtualAudio()
-    {
-        if (_micState != OsmiumMicState.Off) _micState = OsmiumMicState.Pending;
-        NativeMethods.Osmium_ClientSetVirtualAudio(
-            _clientHandle,
-            _virtualSpeakerEnabled ? 1 : 0,
-            _micState == OsmiumMicState.Pending ? 1 : 0,
-            string.IsNullOrWhiteSpace(_selectedLocalMicId) ? null : _selectedLocalMicId);
-        UpdateMicMenuItem();
-    }
-
-    private void SyncLocalMicState(bool showNotice = true)
-    {
-        if (_micState == OsmiumMicState.Off || _clientHandle == IntPtr.Zero) return;
-        // A queued host status can describe an earlier request. Read current capture state instead.
-        var state = NativeMethods.Osmium_ClientGetMicState(_clientHandle);
-        if (state == _micState) return;
-        _micState = state;
-        if (state == OsmiumMicState.Off)
-        {
-            RequestVirtualAudio(); // Release any host attachment whose confirmation timed out.
-            if (showNotice) ShowTopToast(LocalizationService.GetString("Session_NoticeVirtualMicOff"));
-        }
-        else UpdateMicMenuItem();
-        SaveSessionProfile();
-    }
-
-    private void VirtualAudioMenuItem_Click(object sender, RoutedEventArgs e)
-    {
-        if (_isUpdatingUi || _clientHandle == IntPtr.Zero) return;
-        if (ReferenceEquals(sender, VirtualMicMenuItem))
-            _micState = _micState == OsmiumMicState.Off ? OsmiumMicState.Pending : OsmiumMicState.Off;
-        else
-            SyncLocalMicState();
-        _virtualSpeakerEnabled = VirtualSpeakerMenuItem.IsChecked;
-        RequestVirtualAudio();
-        SaveSessionProfile();
-    }
-
-    private void LocalMicMenuItem_Click(object sender, RoutedEventArgs e)
-    {
-        if (_isUpdatingUi) return;
-        if (sender is RadioMenuFlyoutItem { Tag: string id })
-        {
-            _selectedLocalMicId = id;
-            App.Engine.SettingsService.Settings.PreferredLocalMicDeviceId = id;
-            SyncLocalMicState();
-            if (_micState != OsmiumMicState.Off && _clientHandle != IntPtr.Zero) RequestVirtualAudio();
-            SaveSessionProfile();
-        }
-    }
-
     private void SyncPrivacyScreenMenu()
     {
         PrivacyScreenMenuItem.Visibility = _hostStatus.AllowPrivacyScreen ? Visibility.Visible : Visibility.Collapsed;
@@ -1803,6 +1754,7 @@ public sealed partial class RemoteSessionWindow : Window
         UpdateRelayMenuItems();
         ShellAssistanceMenuItem.IsEnabled = ShellMapping != null;
         CtrlAltDelMenuItem.Text = LocalizationService.GetString("Session_CtrlAltDel");
+        SyncSignOutMenu();
         ShellAssistanceMenuItem.Text = LocalizationService.GetString("Shell_MenuAction");
         SettingsFlyout_Opened(sender, e);
         RefreshLocalMicList();

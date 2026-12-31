@@ -167,6 +167,7 @@ namespace osmium
                                 bool useIntermediate = false);
         bool EnsureVideoIntermediate(int w, int h, DXGI_FORMAT format);
         bool InitQuadRenderer();
+        bool InitDecodeBuffers();
         bool EnsureDecoder(proto::VideoCodecId codecId, int width, int height, uint8_t colorFlags, bool isKeyFrame);
         enum class PresentKind { Repaint, Latest, CatchUp };
         bool GamePresentReadyLocked();

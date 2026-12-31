@@ -62,6 +62,19 @@ import 'app_localizations_zh.dart';
 /// be consistent with the languages listed in the AppLocalizations.supportedLocales
 /// property.
 abstract class AppLocalizations {
+  String get remoteFloatWindow;
+  String get remoteFloatPermission;
+  String get remoteFloatPermissionHint;
+  String get remoteFloatOpenSettings;
+  String get remoteFloatDenied;
+  String get remoteFloatFailed;
+
+  String get sessionSignOut;
+  String get sessionSignOutConfirm;
+  String get sessionSignOutUnavailable;
+  String get sessionSignOutPending;
+  String get sessionSignOutHint;
+
   String get cloudProviderLabel;
   String get cloudProviderLambda;
   String get cloudProviderAnd;
@@ -196,6 +209,42 @@ abstract class AppLocalizations {
   String get steamDisabled;
   String get steamBusy;
   String get steamRestart;
+  String get accountPickerTitle;
+  String get accountPickerAdd;
+  String get accountPickerCurrent;
+  String get accountPickerSwitch;
+  String get accountPickerRemove;
+  String get accountPickerForget;
+  String get accountPickerFailed;
+  String get accountPickerBusy;
+  String get accountPickerExpired;
+  String get accountPickerNoEmail;
+  String get accountPickerEmpty;
+  String get terminalCommandEditor;
+  String get terminalSelectText;
+  String get terminalSelectEverything;
+  String get terminalEditHint;
+  String get terminalCutText;
+  String get quickAppNew;
+  String get quickAppHint;
+  String get quickAppPickDevice;
+  String get quickAppNoDevices;
+  String get quickAppBrowser;
+  String get quickAppPath;
+  String get quickAppVerify;
+  String get quickAppRoot;
+  String get quickAppUp;
+  String get quickAppNoFiles;
+  String get quickAppLabel;
+  String get quickAppLabelLimit;
+  String get quickAppFailed;
+  String get quickAppSaveFailed;
+  String get quickAppRemoveTitle;
+  String get quickAppRemoveNote;
+  String get quickAppRemoved;
+  String get quickAppDeleteError;
+  String get quickAppSaved;
+  String get steamOfflineUnavailable;
   String get steamInvalidClient;
   String get steamTitle;
   String get steamGlobal;
@@ -3569,10 +3618,6 @@ abstract class AppLocalizations {
   /// **'Connection mode'**
   String get connectionMode;
 
-  /// No description provided for @appliesToConnectionsStartedHerePunchOnlyAndDirec.
-  ///
-  /// In en, this message translates to:
-  /// **'Applies to connections started here; punch-only and direct-only fall back to auto after 2 seconds without a link'**
   String get appliesToConnectionsStartedHerePunchOnlyAndDirec;
 
   /// No description provided for @punchOnly.
@@ -3611,10 +3656,6 @@ abstract class AppLocalizations {
   /// **'Switch to relay during a session'**
   String get sessionAutomaticRelayFallback;
 
-  /// No description provided for @sessionAutomaticRelayFallbackHint.
-  ///
-  /// In en, this message translates to:
-  /// **'Switch automatically if the internet connection remains unusable. Relay can still be used if a new connection fails.'**
   String get sessionAutomaticRelayFallbackHint;
 
   /// No description provided for @sessionLanDirectOnlyHint.
@@ -4752,6 +4793,14 @@ abstract class AppLocalizations {
   /// **'Couldn\'t send the code email. Try again later.'**
   String get couldnTSendTheCodeEmailTryAgainLater;
 
+  String get mailRejected;
+
+  String get errorCodeReference;
+
+  String get errorCodeReferenceOpen;
+
+  String get errorCodeReferenceUnavailable;
+
   /// No description provided for @theMailServerTimedOutTryAgainLater.
   ///
   /// In en, this message translates to:
@@ -5244,12 +5293,6 @@ abstract class AppLocalizations {
   /// **'Connecting to the cloud relay'**
   String get connectingToTheCloudRelay;
 
-  /// No description provided for @connectionTimedOutBackToAutoMode.
-  ///
-  /// In en, this message translates to:
-  /// **'Connection timed out; back to auto mode'**
-  String get connectionTimedOutBackToAutoMode;
-
   /// No description provided for @cloudRelayConnectionFailed.
   ///
   /// In en, this message translates to:
@@ -5519,12 +5562,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'The relay is busy. You are #{position} in a queue of {total}.'**
   String relayQueue(Object position, Object total);
-
-  /// No description provided for @backToAutoMode.
-  ///
-  /// In en, this message translates to:
-  /// **'{seconds} s until it falls back to auto mode…'**
-  String backToAutoMode(Object seconds);
 
   /// No description provided for @connectionError.
   ///

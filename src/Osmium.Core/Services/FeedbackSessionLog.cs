@@ -8,6 +8,7 @@ namespace Osmium.Core.Services;
 public sealed class FeedbackSessionLog : IDisposable
 {
     private readonly LoggingService _logging;
+    private readonly bool _host;
     private readonly Stopwatch _timer = Stopwatch.StartNew();
     private readonly string _prefix;
     private readonly Lock _sync = new();
@@ -24,6 +25,8 @@ public sealed class FeedbackSessionLog : IDisposable
     internal FeedbackSessionLog(LoggingService logging, string userId, bool host)
     {
         _logging = logging;
+        _host = host;
+        CrashReports.TrackSession(host, CrashReports.SessionStep.Starting);
         var role = host ? "host" : "controller";
         _prefix = $"{Marker}{Owner(userId)} {Guid.NewGuid():N} {DateTimeOffset.UtcNow.ToUnixTimeSeconds()} {role} ";
         Write(0, [1, 1]);
@@ -43,6 +46,7 @@ public sealed class FeedbackSessionLog : IDisposable
         {
             if (_ended || _connected) return;
             _connected = true;
+            CrashReports.TrackSession(_host, CrashReports.SessionStep.Connected);
             Write(Seconds, [5, 1]);
         }
     }
@@ -58,6 +62,13 @@ public sealed class FeedbackSessionLog : IDisposable
             int now = Seconds;
             if (route is >= 1 and <= 4 && route != _lastRoute)
             {
+                CrashReports.TrackSession(_host, route switch
+                {
+                    1 => CrashReports.SessionStep.Lan,
+                    2 => CrashReports.SessionStep.IPv6,
+                    3 => CrashReports.SessionStep.P2P,
+                    _ => CrashReports.SessionStep.Relay
+                });
                 int code = route switch { 1 => 2, 4 => 4, _ => 3 };
                 Write(now, _lastRoute == 0 ? [code, 1] : [20, 1, code, 1]);
                 _lastRoute = route;
@@ -80,6 +91,7 @@ public sealed class FeedbackSessionLog : IDisposable
         {
             if (_ended) return;
             _ended = true;
+            CrashReports.TrackSession(_host, CrashReports.SessionStep.Ended);
             Write(Seconds, _connected ? [6, 1] : [18, 1]);
         }
     }

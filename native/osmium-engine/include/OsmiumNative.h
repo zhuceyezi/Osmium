@@ -80,6 +80,16 @@ typedef struct OsmiumAudioDeviceInfo
     char name[256];
 } OsmiumAudioDeviceInfo;
 
+typedef struct OsmiumMicStatus
+{
+    int32_t localState;
+    int32_t hostState;
+    int32_t forwarding;
+    int32_t peakPercent;
+    int32_t localError;
+    int32_t hostError;
+} OsmiumMicStatus;
+
 typedef struct OsmiumGpuInfo
 {
     int32_t adapterIndex;
@@ -332,6 +342,8 @@ OSMIUM_API int32_t Osmium_IsSystemServiceRunning(void);
 
 OSMIUM_API int32_t Osmium_GetConnectedGamepads(OsmiumGamepadInfo* outGamepads, int32_t maxCount);
 OSMIUM_API int32_t Osmium_PollGamepadState(int32_t joystickIndex, OsmiumGamepadLiveState* outState);
+OSMIUM_API int32_t Osmium_GetGamepadMappingForId(int32_t instanceId, char* output, int32_t capacity);
+OSMIUM_API int32_t Osmium_PollGamepadForId(int32_t instanceId, OsmiumGamepadLiveState* raw, OsmiumGamepadLiveState* mapped);
 OSMIUM_API int32_t Osmium_AddGamepadMapping(const char* mappingString);
 
 
@@ -527,6 +539,9 @@ OSMIUM_API void Osmium_ClientSetVirtualAudio(
     const char* localMicDeviceId);
 // 0 = off, 1 = waiting for host or capture, 2 = capturing.
 OSMIUM_API int32_t Osmium_ClientGetMicState(void* clientHandle);
+OSMIUM_API void Osmium_ClientConfigureMic(void* clientHandle, int32_t virtualSpeaker, int32_t virtualMic,
+    int32_t localMonitor, int32_t forward, const char* localMicDeviceId, int32_t refreshHost);
+OSMIUM_API void Osmium_ClientGetMicStatus(void* clientHandle, OsmiumMicStatus* status);
 OSMIUM_API void Osmium_ClientSendSystemAction(void* clientHandle, int32_t action);
 OSMIUM_API int32_t Osmium_ClientSendLockPin(void* clientHandle, uint64_t readyAtMs, const uint8_t* digits, int32_t length);
 OSMIUM_API void Osmium_ClientSendKey(void* clientHandle, uint16_t vkCode, uint16_t scanCode, int32_t isDown,

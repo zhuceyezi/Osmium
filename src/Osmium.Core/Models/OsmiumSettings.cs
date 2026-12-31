@@ -41,6 +41,24 @@ public enum CaptureSysKeysMode
     Always = 2
 }
 
+public enum ShortcutDestination
+{
+    Default,
+    Local,
+    Remote
+}
+
+public sealed record SessionShortcutRules
+{
+    public ShortcutDestination Alt { get; init; }
+    public ShortcutDestination Win { get; init; }
+    public ShortcutDestination Ctrl { get; init; }
+    public ShortcutDestination Shift { get; init; }
+    public ShortcutDestination AltTab { get; init; }
+    public ShortcutDestination AltEsc { get; init; }
+    public ShortcutDestination CtrlEsc { get; init; }
+}
+
 public enum RemoteKeyboardMapping
 {
     Physical,
@@ -268,6 +286,8 @@ public sealed class RemoteSessionProfile
         get;
         set;
     }
+
+    public bool SignOutAfterSession { get; set; }
 }
 
 public readonly record struct RemoteOsdPosition(double X, double Y);
@@ -751,6 +771,8 @@ public sealed class OsmiumSettings : IJsonOnDeserializing
         get;
         set;
     } = CaptureSysKeysMode.Always;
+
+    public SessionShortcutRules ShortcutRules { get; set; } = new();
 
     public uint BossKeyModifiers { get; set; } = 7;
     public uint BossKeyVirtualKey { get; set; } = 0x42;

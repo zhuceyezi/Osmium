@@ -315,6 +315,7 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
   private let registry: FlutterTextureRegistry
   private weak var window: NSWindow?
   private static weak var lastKeyWindow: NSWindow?
+  private static var screenAccessRequested = false
   private let events = InputEvents()
   private let clipboardFiles = FinderClipboardFiles()
   private var video: VideoTexture?
@@ -761,6 +762,8 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
       }
     case "requestPowerAuthorization":
       result(runSystemEvents("get name"))
+    case "requestSystemSignOut":
+      result(runSystemEvents("log out"))
     case "performPowerAction":
       switch args["action"] as? String {
       case "restart": _ = runSystemEvents("restart")
@@ -1065,7 +1068,10 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
   }
 
   private func hasHostScreenAccess(request: Bool) -> Bool {
-    if request { _ = CGRequestScreenCaptureAccess() }
+    if CGPreflightScreenCaptureAccess() { return true }
+    guard request, !Self.screenAccessRequested else { return false }
+    Self.screenAccessRequested = true
+    _ = CGRequestScreenCaptureAccess()
     return CGPreflightScreenCaptureAccess()
   }
 

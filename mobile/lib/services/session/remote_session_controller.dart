@@ -36,6 +36,7 @@ import 'package:osmium_mobile/services/engine/platform_bridge.dart';
 import 'package:osmium_network/lan_channel.dart';
 import 'package:osmium_mobile/services/network/lan_client.dart';
 import 'package:osmium_network/lan_network.dart';
+import 'package:osmium_network/mainland_p2p_monitor.dart';
 import 'package:osmium_network/session_recovery.dart';
 import 'package:osmium_mobile/services/signaling/signaling_client.dart';
 import 'package:osmium_mobile/services/signaling/reconnect_window.dart';
@@ -48,7 +49,6 @@ import 'package:osmium_mobile/services/storage/session_debug_log.dart';
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
 
 /// How long "punch only" / "direct only" keep their promise before behaving like Auto.
-const Duration strictModeGrace = Duration(seconds: 2);
 const _videoRecoveryLossMs = 2000;
 const _verifiedIpv4StandbyGraceMs = 750;
 const _videoRelayRetryMs = 4000;
@@ -419,6 +419,29 @@ class RemoteSessionController extends ChangeNotifier {
 
   void _saveProfile() => onProfileChanged?.call(profile);
 
+  bool get _canSendSignOut =>
+      !isExtendedDisplay && !_viewOnlyLocked &&
+      (_terminalEncryption || _lanChannel != null) &&
+      _request?.targetDeviceId.isNotEmpty == true;
+
+  bool get canSetSignOutAfterSession =>
+      !_disposed && !_cancelling && !_viewOnly && !viewOnlyLocked &&
+      _sessionEstablished && _hasReceivedFirstFrame && _canSendSignOut &&
+      _auxChannel?.acknowledgedSignOut != null;
+
+  bool get signOutAfterSession => profile.signOutAfterSession;
+
+  bool get signOutPending => canSetSignOutAfterSession &&
+      _auxChannel?.acknowledgedSignOut != signOutAfterSession;
+
+  void setSignOutAfterSession(bool value) {
+    if (!canSetSignOutAfterSession || value == signOutAfterSession) return;
+    profile.signOutAfterSession = value;
+    _saveProfile();
+    _sendAuxFeatureConfig();
+    notifyListeners();
+  }
+
   void saveOsdPosition(OsdPosition position, {required bool network}) {
     if (network) {
       if (profile.networkOsdPosition == position) return;
@@ -515,6 +538,9 @@ class RemoteSessionController extends ChangeNotifier {
   int? get textureId => _textureId;
 
   int _surfaceHandleId = 0;
+  bool _floatingActive = false;
+  bool _activityVisible = true;
+  bool _floatingDrag = false;
 
   SessionStatsSnapshot _stats = const SessionStatsSnapshot();
   SessionStatsSnapshot get stats => _stats;
@@ -702,6 +728,32 @@ class RemoteSessionController extends ChangeNotifier {
   int get orientationMode => _orientationMode;
   int _streamOrientationMode = 0;
   bool _layoutEditorLandscape = false;
+  bool _terminalVisible = false;
+  bool _resumeKeyboard = false;
+  bool _resumePointer = false;
+
+  bool enterTerminal() {
+    if (_terminalVisible || terminalLink == null || _disposed) return false;
+    _terminalVisible = true;
+    _resumeKeyboard = _physicalKeyboardActive;
+    _resumePointer = _pointerCaptureActive;
+    setPhysicalKeyboardActive(false);
+    if (_resumePointer) unawaited(platformBridge.setPointerCapture(false));
+    unawaited(platformBridge.setOrientationLock(1));
+    return true;
+  }
+
+  void leaveTerminal() {
+    if (!_terminalVisible) return;
+    _terminalVisible = false;
+    if (_disposed || _cancelling || _phase != SessionPhase.streaming) return;
+    unawaited(_applyStreamOrientation(_streamOrientationMode));
+    if (_resumeKeyboard) setPhysicalKeyboardActive(true);
+    if (_resumePointer && !viewOnlyLocked && !_hostStatus.requiresSecureDesktopInput) {
+      unawaited(platformBridge.setPointerCapture(true));
+    }
+  }
+
 
   AuxTransferProgressEvent? _lastTransferProgress;
   AuxTransferProgressEvent? get lastTransferProgress => _lastTransferProgress;
@@ -731,6 +783,7 @@ class RemoteSessionController extends ChangeNotifier {
   bool get relayToggleIsOn => _stats.transportRoute == 4;
   bool get relaySwitchPending => _relaySwitchPending;
   bool get isLanVideo => engine.getTransportRoute(_transportHandle) == 1;
+  bool get videoRoutePinned => _recovery.routePinned || _settings.connectionMode != RemoteConnectionMode.auto;
   final _relayBound = <int>{};
   HttpsChannel? _relayWs;
   Timer? _relayPumpTimer;
@@ -909,7 +962,12 @@ class RemoteSessionController extends ChangeNotifier {
     _attemptNetwork = _recovery.revision;
     _recovery.watch(_networkChanged);
     final clipboardSource = _loadClipboardSource();
-    final connectionMode = _settings.connectionMode;
+    final connectionMode = switch (_recovery.routeSelection) {
+      SessionRouteSelection.relay => RemoteConnectionMode.relayOnly,
+      SessionRouteSelection.direct when _settings.connectionMode != RemoteConnectionMode.directOnly =>
+        RemoteConnectionMode.punchOnly,
+      _ => _settings.connectionMode,
+    };
     final automaticVideoRecovery =
         engine.supportsDirectRecovery && connectionMode == RemoteConnectionMode.auto;
     if (_settings.sessionDebugLogging) {
@@ -931,16 +989,11 @@ class RemoteSessionController extends ChangeNotifier {
           'yuv444Requested': _settings.enableYuv444,
         });
     }
-    var relayOnly = connectionMode == RemoteConnectionMode.relayOnly ||
-        (_recovery.relayPinned && connectionMode == RemoteConnectionMode.auto);
-    // "Direct only" must not punch through NAT; punch-only and direct-only may
-    // never fall back to the cloud relay — until the strict window runs out.
+    var relayOnly = connectionMode == RemoteConnectionMode.relayOnly;
     var punchEnabled = connectionMode != RemoteConnectionMode.directOnly;
-    final allowRecoveryRelay = relayOnly || !_recovery.active ||
-        (_settings.automaticRelayFallback && connectionMode == RemoteConnectionMode.auto);
-    var relayFallbackAllowed = allowRecoveryRelay &&
-        (connectionMode == RemoteConnectionMode.auto || relayOnly);
-    final strictDeadline = DateTime.now().add(strictModeGrace);
+    final relayFallbackAllowed = relayOnly ||
+        (connectionMode == RemoteConnectionMode.auto && !_recovery.recoveringLan &&
+            (!_recovery.active || _settings.automaticRelayFallback));
     _cancelling = false;
     _request = req;
     _hostName = req.targetDeviceName;
@@ -1010,7 +1063,7 @@ class RemoteSessionController extends ChangeNotifier {
     });
     if (!connected) {
       final error = signaling.registrationError;
-      if (error != null) {
+      if (error != null && (!_recovery.resumingStream || signaling.registrationStopped)) {
         _fail(error < 0 ? OsmiumI18n.current.signalingIsnTAvailableTryAgainShortly :
             formatConnectReject(ConnectRejectEvent(sessionId: '', code: '$error', reason: '')));
         return;
@@ -1398,7 +1451,7 @@ class RemoteSessionController extends ChangeNotifier {
         sameAccountConnect: req.sameAccount || req.extendedDisplay,
         viewOnly: req.viewOnly,
         relayOnly: relayOnly,
-        fastP2pRecovery: automaticVideoRecovery && _settings.automaticRelayFallback && !relayOnly,
+        fastP2pRecovery: automaticVideoRecovery && _settings.automaticRelayFallback && !relayOnly && relayFallbackAllowed,
         extendedDisplay: req.extendedDisplay,
         extendedDisplaySpec: extSpec?.toSignalingSpec(
           inviteId: _recovery.active ? '' : req.extendedDisplayInviteId,
@@ -1449,14 +1502,13 @@ class RemoteSessionController extends ChangeNotifier {
       // request as older builds did, otherwise the client advertises punch
       // candidates the host will never use and the session strands on a direct
       // attempt before it ever asks for a relay route.
-      if (challenge.relayOnly && !allowRecoveryRelay) {
+      if (challenge.relayOnly && !relayFallbackAllowed) {
         _fail(OsmiumI18n.current.connectionLost);
         return;
       }
       if (challenge.relayOnly) {
         relayOnly = true;
         punchEnabled = false;
-        relayFallbackAllowed = true;
       }
 
       // Windows rejects any host/controller encryption mismatch before ECDH.
@@ -1634,8 +1686,8 @@ class RemoteSessionController extends ChangeNotifier {
       bridgeRetry = null;
       if (bridge == null || aborted()) return;
 
-      final qualityHint = bridge.p2pQualityHint;
-      if (qualityHint != null && automaticVideoRecovery && !relayOnly) {
+      final qualityHint = bridge.p2pQualityHint ?? MainlandP2pMonitor.unclassified;
+      if (automaticVideoRecovery && !relayOnly) {
         engine.mainlandP2pMonitor?.configure(transportPtr, qualityHint);
       }
       engine.setTransportPunchHint(
@@ -1768,7 +1820,7 @@ class RemoteSessionController extends ChangeNotifier {
           engine.getTransportRoute(transportPtr) == 3;
 
       Future<bool> switchToRelay() async {
-        if (isLanVideo) return false;
+        if (isLanVideo || !relayFallbackAllowed) return false;
         relayTimedOut = false;
         _stopRelayCountdown();
         var label = '';
@@ -1859,11 +1911,11 @@ class RemoteSessionController extends ChangeNotifier {
       }
       engine.setAutomaticRelayFallback(
         _transportHandle,
-        automaticVideoRecovery && _settings.automaticRelayFallback,
+        automaticVideoRecovery && !relayOnly && _settings.automaticRelayFallback,
       );
       _upgradeStunHost = stunHost;
       _upgradeStunPort = stunPort;
-      _configureUpgrade(_transportHandle!, !relayOnly);
+      _configureUpgrade(_transportHandle!, !relayOnly && connectionMode == RemoteConnectionMode.auto);
 
       // Dispatch the native worker before the platform texture request.
       // Keep the latter a Future even if a platform implementation throws
@@ -1883,24 +1935,9 @@ class RemoteSessionController extends ChangeNotifier {
       final punched = await directFuture;
       if (aborted()) return;
       if (!punched) {
-        if (!allowRecoveryRelay) {
-          _fail(failedDirectPath(), transient: true);
-          return;
-        }
         if (!relayFallbackAllowed) {
-          // Punch-only and direct-only hold for 2 seconds, then behave like Auto.
-          final remaining = strictDeadline.difference(DateTime.now());
-          if (remaining > Duration.zero) {
-            _setPhase(
-              SessionPhase.negotiatingTransport,
-              OsmiumI18n.current.backToAutoMode(remaining.inSeconds + 1),
-            );
-            await Future<void>.delayed(remaining);
-            if (aborted()) return;
-          }
-          punchEnabled = true;
-          relayFallbackAllowed = true;
-          _setPhase(SessionPhase.negotiatingTransport, OsmiumI18n.current.connectionTimedOutBackToAutoMode);
+          _fail(failedDirectPath(), transient: _recovery.active);
+          return;
         }
         usedRelay = await switchToRelay();
         if (aborted()) return;
@@ -1937,7 +1974,7 @@ class RemoteSessionController extends ChangeNotifier {
               transportAddr,
               material.authTag32,
               authSettingsFor(relay),
-              relay ? 10000 : fastP2pAuth() ? 1100 : (relayReady ? 2500 : 5000),
+              relay ? 10000 : (relayFallbackAllowed && relayReady ? 2500 : 5000),
             ),
           );
 
@@ -2082,16 +2119,17 @@ class RemoteSessionController extends ChangeNotifier {
       debugLog.record('transport_started', {'startedOnRelay': usedRelay});
       _recordDebugSample(debugLog, engine.getStats(_sessionHandle));
     }
+    _recovery.observeVideoRoute(engine.getTransportRoute(_transportHandle));
     _sessionRelayToken = sessionToken;
     _relayPreferred = relayOnly;
-    _directUpgradeOff = relayOnly;
+    _directUpgradeOff = relayOnly || videoRoutePinned;
     if (p2pQualityHint != null && automaticVideoRecovery && !relayOnly && !isLanVideo) {
       final transport = _transportHandle!;
       _mainlandP2pTimer?.cancel();
       _mainlandP2pTimer = engine.mainlandP2pMonitor?.watch(
         transport,
         active: () => !aborted() && _transportHandle == transport && _sessionHandle != null &&
-            _canRecoverDirectVideo(_stats),
+            _stats.transportRoute == 3 && _canRecoverDirectVideo(_stats),
         recover: (reason, stillNeeded) => _switchVideoRelay(
           true,
           recovery: (reason: 'p2p_${reason.name}', stillNeeded: stillNeeded),
@@ -2390,6 +2428,14 @@ class RemoteSessionController extends ChangeNotifier {
   Future<void> setRelayPreferred(bool enabled) =>
       enabled || !_isVideoOnRelay ? _switchVideoRelay(enabled) : _leaveVideoRelay();
 
+  void _pinVideoRoute(Pointer<Void> transport, bool relay) {
+    _relayPreferred = relay;
+    _recovery.routeSelection = relay ? SessionRouteSelection.relay : SessionRouteSelection.direct;
+    _directUpgradeOff = true;
+    engine.setAutomaticRelayFallback(transport, false);
+    _configureUpgrade(transport, false);
+  }
+
   void _configureUpgrade(Pointer<Void> transport, bool enabled) {
     engine.configureTransportP2pUpgrade(
       transport: transport,
@@ -2414,8 +2460,6 @@ class RemoteSessionController extends ChangeNotifier {
         _isStale(epoch) || _transportHandle != transport || _sessionHandle == null;
     _relaySwitchPending = true;
     _leavingRelay = true;
-    _relayPreferred = false;
-    _recovery.relayPinned = false;
     notifyListeners();
     if (_directUpgradeOff) {
       _directUpgradeOff = false;
@@ -2428,6 +2472,13 @@ class RemoteSessionController extends ChangeNotifier {
     }
     if (aborted()) return;
     final switched = route != 0 && route != 4;
+    if (switched) {
+      _pinVideoRoute(transport, false);
+    } else if (_relayPreferred) {
+      engine.setTransportRelayPreference(transport, true);
+      _directUpgradeOff = true;
+      _configureUpgrade(transport, false);
+    }
     if (switched && _videoRouteTimer?.isActive != true) {
       _watchVideoRoute(epoch, transport);
     }
@@ -2579,8 +2630,7 @@ class RemoteSessionController extends ChangeNotifier {
         }
         if (switched) {
           if (!automatic) {
-            _relayPreferred = enabled;
-            _recovery.relayPinned = enabled;
+            _pinVideoRoute(transport, enabled);
           }
           if (enabled && !wasOnRelay) {
             _watchVideoRoute(epoch, transport, startedOnRelay: !automatic);
@@ -2951,10 +3001,11 @@ class RemoteSessionController extends ChangeNotifier {
       _recovery.visible &&
       !_relayPreferred &&
       _settings.automaticRelayFallback &&
-      _settings.connectionMode == RemoteConnectionMode.auto &&
+      !videoRoutePinned &&
       stats.sessionActive &&
       stats.transportRoute >= 2 &&
-      stats.transportRoute <= 3;
+      stats.transportRoute <= 3 &&
+      engine.getTransportRoute(_transportHandle) == stats.transportRoute;
 
   Future<Uint8List?> _loadClipboardSource() async {
     try {
@@ -2980,6 +3031,10 @@ class RemoteSessionController extends ChangeNotifier {
       clearSessionClipboard: platformBridge.clearSessionClipboard,
       cancelPendingClipboardWrite: platformBridge.cancelPendingClipboardWrite,
     );
+    final policyChannel = _auxChannel!;
+    policyChannel.onSignOutAcknowledged = () {
+      if (!_disposed && !_cancelling && identical(_auxChannel, policyChannel)) notifyListeners();
+    };
     if (!viewOnlyLocked) {
       _portMapping = PortMappingClient(
         channel: _auxChannel!,
@@ -3326,10 +3381,13 @@ class RemoteSessionController extends ChangeNotifier {
         if (standby.severeLoss) severeLossSince ??= now;
         final started = severeLossSince;
         final sustainedLoss = started != null && now - started >= _videoRecoveryLossMs;
+        final ipv6Failure = canRecover && next.transportRoute == 2
+            ? engine.mainlandP2pMonitor?.failure(_transportHandle)
+            : null;
         final recoveryReason = switch ((standby.trafficSilent, sustainedLoss)) {
           (true, _) => 'direct_transport_silent',
           (false, true) => 'sustained_direct_packet_loss',
-          _ => null,
+          _ => ipv6Failure == null ? null : 'p2p_${ipv6Failure.name}',
         };
         if (routeChanged || missedStats || recoveryReason == null) {
           relayRecoverySince = null;
@@ -3360,7 +3418,10 @@ class RemoteSessionController extends ChangeNotifier {
                   stillNeeded: () {
                     if (engine.getTransportRoute(_transportHandle) != route || !_canRecoverDirectVideo(_stats)) return false;
                     final status = engine.getDirectStandbyStatus(_transportHandle);
-                    if (status.trafficSilent) return true;
+                    if (recoveryReason == 'direct_transport_silent') return status.trafficSilent;
+                    if (recoveryReason != 'sustained_direct_packet_loss') {
+                      return ipv6Failure != null && engine.mainlandP2pMonitor?.failure(_transportHandle) == ipv6Failure;
+                    }
                     final lossSince = severeLossSince;
                     return status.severeLoss && lossSince != null &&
                         networkClock.elapsedMilliseconds - lossSince >= _videoRecoveryLossMs;
@@ -3430,9 +3491,74 @@ class RemoteSessionController extends ChangeNotifier {
     });
   }
 
+  bool get canOpenFloatingWindow =>
+      Platform.isAndroid && !_disposed && !_cancelling && !_floatingActive &&
+      _phase == SessionPhase.streaming && _hasReceivedFirstFrame &&
+      _sessionHandle != null && _textureId != null && !_terminalVisible &&
+      (_stats.videoWidth > 0 || _hostStatus.streamWidth > 0) &&
+      (_stats.videoHeight > 0 || _hostStatus.streamHeight > 0);
+
+  Future<bool> openFloatingWindow(int textureId, int width, int height) async {
+    if (!canOpenFloatingWindow || textureId != _textureId) return false;
+    cancelLockPin();
+    _releasePhysicalKeys();
+    _releaseMouseButtons();
+    if (_pointerCaptureActive) await platformBridge.setPointerCapture(false);
+    if (!canOpenFloatingWindow || textureId != _textureId) return false;
+    return platformBridge.showFloatingSession(textureId, width, height);
+  }
+
+  void _floatingInput(NativeFloatingInputEvent event) {
+    if (_disposed || _cancelling || event.textureId != _textureId || !Platform.isAndroid) return;
+    if (event.action == 'opened' || event.action == 'closed') {
+      _floatingActive = event.action == 'opened';
+      if (_floatingDrag) {
+        _floatingDrag = false;
+        _releaseMouseButtons();
+      }
+      setSessionVisible(_activityVisible);
+      notifyListeners();
+      return;
+    }
+    if (!_floatingActive || _viewOnly || viewOnlyLocked ||
+        _phase != SessionPhase.streaming || !_hasReceivedFirstFrame) {
+      if (_floatingDrag) {
+        _floatingDrag = false;
+        _releaseMouseButtons();
+      }
+      return;
+    }
+    final x = event.x.clamp(0.0, 1.0);
+    final y = event.y.clamp(0.0, 1.0);
+    switch (event.action) {
+      case 'tap':
+        sendMouseClick(1, x: x, y: y);
+      case 'right':
+        sendMouseClick(3, x: x, y: y);
+      case 'down':
+        sendAbsoluteMouse(x, y);
+        sendMouseButton(1, true);
+        _floatingDrag = true;
+      case 'move':
+        if (_floatingDrag) sendAbsoluteMouse(x, y);
+      case 'up':
+        if (_floatingDrag) {
+          sendAbsoluteMouse(x, y);
+          sendMouseButton(1, false);
+          _floatingDrag = false;
+        }
+      case 'wheel':
+        sendAbsoluteMouse(x, y);
+        sendExternalMouseWheel(dx: 0, dy: event.wheel);
+    }
+  }
+
   void _handleNativeInput(NativeInputEvent event) {
     if (_sessionHandle == null) return;
     switch (event) {
+      case NativeFloatingInputEvent():
+        _floatingInput(event);
+        break;
       case NativeRemoteDisconnectRequestedEvent(:final sessionId):
         if (sessionId == _sessionId && !_cancelling && !_disposed) {
           unawaited(onDisconnectRequested?.call() ?? disconnect());
@@ -3671,9 +3797,11 @@ class RemoteSessionController extends ChangeNotifier {
   }
 
   void setSessionVisible(bool visible) {
-    if (_disposed || _recovery.visible == visible) return;
-    _recovery.setVisible(visible, networkChanged: false);
-    if (!visible) {
+    _activityVisible = visible;
+    final watching = visible || _floatingActive;
+    if (_disposed || _recovery.visible == watching) return;
+    _recovery.setVisible(watching, networkChanged: false);
+    if (!watching) {
       _releasePhysicalKeys();
       _releaseMouseButtons();
       return;
@@ -3726,7 +3854,13 @@ class RemoteSessionController extends ChangeNotifier {
     if (_disposed || _cancelling || req == null) return false;
     final paired = req.lanPeer != null;
     if (paired && !_sessionEstablished && !_recovery.active) return false;
-    final wait = _recovery.nextDelay(cooldownMs: cooldownMs, paired: paired);
+    final wait = _recovery.nextDelay(
+      cooldownMs: cooldownMs,
+      paired: paired,
+      canResume: !paired && _sessionEstablished && _hasReceivedFirstFrame
+          ? () => signaling.canRequestRelay || signaling.registrationStopped
+          : null,
+    );
     if (wait == null) return false;
     _sessionDebugLog?.record('network_retry', {
       'phase': _phase.name, 'waitForSignaling': waitForSignaling,
@@ -3972,7 +4106,7 @@ class RemoteSessionController extends ChangeNotifier {
   }
 
   void setPhysicalKeyboardActive(bool active) {
-    if (active && viewOnlyLocked) return;
+    if (active && (viewOnlyLocked || _terminalVisible)) return;
     if (_physicalKeyboardActive == active) return;
     _physicalKeyboardActive = active;
     if (!active) {
@@ -4146,7 +4280,7 @@ class RemoteSessionController extends ChangeNotifier {
       engine.setAutomaticRelayFallback(
         _transportHandle,
         next.automaticRelayFallback &&
-            next.connectionMode == RemoteConnectionMode.auto,
+        !videoRoutePinned && !_relayPreferred && !isLanVideo,
       );
     }
     if (previous.sharedClipboardEnabled != next.sharedClipboardEnabled ||
@@ -4658,7 +4792,7 @@ class RemoteSessionController extends ChangeNotifier {
 
   Future<void> _applyStreamOrientation(int mode) {
     _streamOrientationMode = mode;
-    return platformBridge.setOrientationLock(_layoutEditorLandscape ? 2 : mode);
+    return platformBridge.setOrientationLock(_terminalVisible ? 1 : (_layoutEditorLandscape ? 2 : mode));
   }
 
   Future<void> setLayoutEditorLandscape(bool landscape) async {
@@ -4760,6 +4894,7 @@ class RemoteSessionController extends ChangeNotifier {
   void _sendAuxFeatureConfig() {
     if (_lanChannel != null && !_sessionEstablished) return;
     _auxChannel?.sendFeatureConfig(
+      signOutAfterSession: _canSendSignOut && signOutAfterSession,
       sharedClipboard: !_viewOnly && _settings.sharedClipboardEnabled,
       fileTransfer: !_viewOnly && _lanChannel == null && _settings.fileTransferEnabled,
       requestDesktopWallpaper: !_viewOnlyLocked && _lanChannel != null && onDesktopWallpaperReceived != null,
@@ -4949,6 +5084,8 @@ class RemoteSessionController extends ChangeNotifier {
   }
 
   Future<void> _releaseNative() async {
+    _floatingActive = false;
+    _floatingDrag = false;
     _lanChannel?.close();
     _lanChannel = null;
     _stopMic();

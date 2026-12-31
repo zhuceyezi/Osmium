@@ -918,6 +918,8 @@ public sealed partial class SettingsPage : Page
         RowMuteHost.Title = LocalizationService.GetString("Set_MuteHost");
         RowMuteFocus.Title = LocalizationService.GetString("Set_MuteFocus");
         RowBossKey.Title = LocalizationService.GetString("Set_BossKey");
+        RowSystemKeys.Title = LocalizationService.GetString("Set_SysKeys");
+        SystemKeysButton.Content = LocalizationService.GetString("Set_ShortcutRoutes");
         UpdateBossKeyText();
         RowAbsMouse.Title = LocalizationService.GetString("Set_AbsMouse");
         RowAbsTouch.Title = LocalizationService.GetString("Set_AbsTouch");
@@ -983,6 +985,8 @@ public sealed partial class SettingsPage : Page
         RowAboutBuild.Title = LocalizationService.GetString("About_RowBuild");
         RowAboutCheckUpdate.Title = LocalizationService.GetString("About_RowCheckUpdate");
         BtnAboutCheckUpdate.Content = LocalizationService.GetString("About_CheckUpdateBtn");
+        RowAboutErrorCodes.Title = LocalizationService.GetString("CodeRef_Title");
+        BtnAboutErrorCodes.Content = LocalizationService.GetString("CodeRef_View");
         AboutPlatformsSupportedText.Text = LocalizationService.GetString("About_PlatformsSupported");
         AboutPlatformLinuxText.Text = LocalizationService.GetString("About_PlatformLinuxLabel");
         ApplyAdvancedLocalization();

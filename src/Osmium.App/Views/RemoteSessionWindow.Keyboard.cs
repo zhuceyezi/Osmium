@@ -33,11 +33,11 @@ public sealed partial class RemoteSessionWindow
     private bool DriverInputSelected => _hostStatus.Keyboard?.InputBackend is 2 or 3;
     private RemoteKeyboardMapping EffectiveKeyboardMapping =>
         DriverInputSelected ? RemoteKeyboardMapping.Physical : _keyboardMapping;
-    private bool CanUseLocalKeyboardShortcuts => _sessionUiStarted && !_isClosed && !_hiddenByBossKey &&
+    private bool CanUseLocalKeyboardShortcuts => _sessionUiStarted && _isWindowFocused && !_isClosed && !_hiddenByBossKey &&
         IsKeyboardWindowForeground(_hwnd) && !IsTextInputFocused();
 
-    private bool IsRemoteKeyboardInputEnabled => !_inkDrawing && !IsViewOnly && _clientHandle != IntPtr.Zero && !_remoteSessionEnded && !_linkInterrupted &&
-        _openFlyoutCount == 0 && _hostStatus.Keyboard?.InputAllowed != false;
+    private bool IsRemoteKeyboardInputEnabled => !_inkDrawing && !ViewingOnly && _clientHandle != IntPtr.Zero &&
+        !_remoteSessionEnded && !_linkInterrupted && _openFlyoutCount == 0;
 
     private bool CanForwardKeyboard => IsRemoteKeyboardInputEnabled && CanUseLocalKeyboardShortcuts;
 
@@ -103,6 +103,8 @@ public sealed partial class RemoteSessionWindow
 
     private void ReleaseSessionKeyboard()
     {
+        _deferredModifiers.Clear();
+        _fallbackLocalKeys.Clear();
         _pressedKeyboardKeys.Clear();
         if (!_keyboardTouched) return;
         _keyboardTouched = false;
@@ -112,13 +114,18 @@ public sealed partial class RemoteSessionWindow
 
     private void SyncSessionKeyboardCapture()
     {
-        if (IsViewOnly) return;
-        if (!CanUseLocalKeyboardShortcuts)
+        if (ViewingOnly || !CanUseLocalKeyboardShortcuts)
         {
             StopSessionKeyboardCapture();
             return;
         }
 
+        var policy = ShortcutPolicy.Read(_isFullscreen || _isImmersiveFullscreen);
+        if (_shortcutPolicy != policy)
+        {
+            StopSessionKeyboardCapture();
+            _shortcutPolicy = policy;
+        }
         bool forward = IsRemoteKeyboardInputEnabled;
         if (!forward) ReleaseSessionKeyboard();
         if (_keyboardHook == null && Environment.TickCount64 >= _nextKeyboardHookAttempt)
@@ -154,6 +161,7 @@ public sealed partial class RemoteSessionWindow
 
     private void RunKeyboardShortcut(ushort vk)
     {
+        UseDeferredModifiers(remote: false);
         if ((VirtualKey)vk != VirtualKey.M) ReleaseSessionKeyboard();
         ExecuteSessionShortcut((VirtualKey)vk);
     }
@@ -164,10 +172,15 @@ public sealed partial class RemoteSessionWindow
         vk = ResolveExactVk(vk, code, extended);
         ushort scan = NormalizeKeyboardScan(vk, (ushort)(code | (extended ? 0xE000 : 0)));
         if (scan is 0xE02A or 0xE036 ||
-            _keyboardHook?.WasInjected(vk, down, unchecked((uint)PInvoke.GetMessageTime())) == true) return false;
+            _keyboardHook?.WasPassedThrough(vk, down, unchecked((uint)PInvoke.GetMessageTime())) == true) return false;
 
         ushort id = GetKeyboardKeyId(scan, vk);
         if (down ? _fallbackShortcutKeys.Contains(id) : _fallbackShortcutKeys.Remove(id)) return true;
+        if (down ? _fallbackLocalKeys.Contains(id) : _fallbackLocalKeys.Remove(id))
+        {
+            if (!down) RouteLocalKey(scan, vk, down);
+            return false;
+        }
         if (down && !_pressedKeyboardKeys.ContainsKey(id) && IsLocalSessionShortcut(vk, ReadWindowShortcutModifiers()))
         {
             RunKeyboardShortcut(vk);
@@ -176,10 +189,16 @@ public sealed partial class RemoteSessionWindow
         }
 
         if (!IsRemoteKeyboardInputEnabled) return false;
+        if (down && !_pressedKeyboardKeys.ContainsKey(id) && _shortcutPolicy.PassToWindows(vk, ReadWindowShortcutModifiers()))
+        {
+            _fallbackLocalKeys.Add(id);
+            RouteLocalKey(scan, vk, down);
+            return false;
+        }
         if (down && !UsesNumLockState(scan, vk)) _keyboardHook?.Recover();
         if (!down && vk == PrintScreenVirtualKey && !_pressedKeyboardKeys.ContainsKey(id))
-            ForwardKeyboardEdge(scan, vk, down: true);
-        ForwardKeyboardEdge(scan, vk, down);
+            ForwardRoutedKey(scan, vk, down: true);
+        ForwardRoutedKey(scan, vk, down);
         return true;
     }
 
@@ -190,6 +209,7 @@ public sealed partial class RemoteSessionWindow
         ImmersiveFullscreenMenuItem.KeyboardAcceleratorTextOverride =
             LocalizationService.GetString("Session_ImmersiveFullscreenShortcut");
         MenuSubKeyboard.Text = LocalizationService.GetString("Session_MenuKeyboard");
+        ShortcutRoutingMenuItem.Text = LocalizationService.GetString("Set_ShortcutRoutes");
         MenuSubInputBackend.Text = LocalizationService.GetString("Session_InputBackend");
         InputSystemMenuItem.Text = LocalizationService.GetString("Session_InputSystem");
         KeyboardPhysicalMenuItem.Text = LocalizationService.GetString("Session_KeyboardPhysical");
@@ -292,6 +312,26 @@ public sealed partial class RemoteSessionWindow
         _preferVirtualKeyboard = VirtualKeyboardMenuItem.IsChecked;
         SaveSessionProfile();
         UpdateKeyboardStatus();
+    }
+
+    private async void ShortcutRoutingMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed || _remoteSessionEnded) return;
+        _openFlyoutCount++;
+        StopSessionKeyboardCapture();
+        try
+        {
+            await KeyboardRoutingDialog.ShowAsync(RootSessionGrid);
+        }
+        finally
+        {
+            _openFlyoutCount--;
+            if (!_isClosed && !_remoteSessionEnded)
+            {
+                VideoInputSurface.Focus(FocusState.Programmatic);
+                SyncKeyboardHookAndCursorCapture();
+            }
+        }
     }
 
     private async void SendKeyboardTextMenuItem_Click(object sender, RoutedEventArgs e)

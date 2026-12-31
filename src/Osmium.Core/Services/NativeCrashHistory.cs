@@ -12,11 +12,17 @@ namespace Osmium.Core.Services;
 
 internal static partial class NativeCrashHistory
 {
-    internal sealed record Launch(int Pid, long Started, long Bound, string Release, string? Architecture = null);
+    internal sealed record Panic(string Location, string[] Frames);
+    internal sealed record Snapshot(long AtMs, int Memory, CrashReports.Step[] Trail, Panic? Panic);
+    internal sealed record Launch(int Pid, long Started, long Bound, string Release, string? Architecture = null,
+        string? Build = null, string? Runtime = null, Snapshot? Context = null);
     internal sealed record Fault(long At, uint Code, string Module, string Offset, string Release,
-        string Message, string? Architecture);
+        string Message, string? Architecture, string? Build, string? Runtime, long UptimeMs,
+        int Memory, CrashReports.Step[] Trail, Panic? Panic);
 
     private const string Name = "Osmium.exe";
+    private const uint FastFailCode = 0xC0000409;
+    private const uint FatalAppExit = 7;
     private const uint ChannelReverse = 0x201;
     private const uint EventXml = 1;
     private const uint FormatEventMessage = 1;
@@ -60,17 +66,33 @@ internal static partial class NativeCrashHistory
         catch { return null; }
     }
 
-    internal static Launch? Register(string path, string owner)
+    private static bool Write(string path, string owner, Launch launch)
     {
+        var encrypted = DpapiStorageHelper.ProtectBytes(JsonSerializer.SerializeToUtf8Bytes(launch), Scope(owner),
+            "Osmium", false);
+        if (encrypted == null || encrypted.Length > 4096) return false;
+        DpapiStorageHelper.WriteBytesAtomic(path, encrypted);
+        return true;
+    }
+
+    internal static void Checkpoint(string path, string owner, Launch launch, Snapshot context)
+    {
+        if (Read(path, owner) is not { } active || active.Started != launch.Started ||
+            active.Pid != launch.Pid || active.Bound != launch.Bound) return;
+        Write(path, owner, launch with { Context = context });
+    }
+
+    internal static Launch? Register(string path, string owner, out Launch? active)
+    {
+        active = null;
         if (!string.Equals(Path.GetFileName(Environment.ProcessPath), Name, StringComparison.OrdinalIgnoreCase)) return null;
         var previous = Read(path, owner);
         using var process = Process.GetCurrentProcess();
         var current = new Launch(process.Id, process.StartTime.ToFileTimeUtc(),
-            DateTimeOffset.UtcNow.ToUnixTimeSeconds(), AppVersionInfo.Current, CrashEvent.ProcessArchitecture);
-        var encrypted = DpapiStorageHelper.ProtectBytes(JsonSerializer.SerializeToUtf8Bytes(current), Scope(owner),
-            "Osmium", false);
-        if (encrypted == null) return null;
-        DpapiStorageHelper.WriteBytesAtomic(path, encrypted);
+            DateTimeOffset.UtcNow.ToUnixTimeSeconds(), AppVersionInfo.Current, CrashEvent.ProcessArchitecture,
+            CrashEvent.Build, Environment.Version.ToString());
+        if (!Write(path, owner, current)) return null;
+        active = current;
         if (previous == null || previous.Started == current.Started || previous.Bound < current.Bound - 604800 ||
             previous.Bound > current.Bound || previous.Started >= current.Started) return null;
         return previous;
@@ -175,6 +197,43 @@ internal static partial class NativeCrashHistory
         return null;
     }
 
+    private static uint? ReadFastFailParameter(Guid reportId, string module, string offset, CancellationToken token)
+    {
+        if (reportId == Guid.Empty || offset.Length == 0 || token.IsCancellationRequested) return null;
+        const string filter = "*[System[Provider[@Name='Windows Error Reporting'] and EventID=1001]" +
+                              " and EventData[Data='Osmium.exe']]";
+        var query = EvtQuery(0, "Application", filter, ChannelReverse);
+        if (query == 0) return null;
+        try
+        {
+            for (int i = 0; i < 24 && !token.IsCancellationRequested; i++)
+            {
+                if (EvtNext(query, 1, out var handle, 400, 0, out var found) == 0 || found != 1) break;
+                try
+                {
+                    var root = RenderEvent(handle);
+                    if (root == null) continue;
+                    var ns = root.Name.Namespace;
+                    var data = root.Element(ns + "EventData")?.Elements(ns + "Data");
+                    string Field(string key) => data?.FirstOrDefault(v => (string?)v.Attribute("Name") == key)?.Value ?? "";
+                    if (!Guid.TryParse(Field("ReportId"), out var id) || id != reportId ||
+                        Field("EventName") is not ("BEX" or "BEX64") ||
+                        !Name.Equals(Field("P1"), StringComparison.OrdinalIgnoreCase) ||
+                        !module.Equals(Field("P4"), StringComparison.OrdinalIgnoreCase) ||
+                        !offset.Equals(Field("P7").TrimStart('0'), StringComparison.OrdinalIgnoreCase) ||
+                        !uint.TryParse(Field("P8"), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var code) ||
+                        code != FastFailCode) continue;
+                    if (uint.TryParse(Field("P9"), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var value))
+                        return value;
+                }
+                catch (XmlException) {}
+                finally { EvtClose(handle); }
+            }
+        }
+        finally { EvtClose(query); }
+        return null;
+    }
+
     private static Fault? Match(nint handle, Launch previous, CancellationToken token)
     {
         var root = RenderEvent(handle);
@@ -183,7 +242,7 @@ internal static partial class NativeCrashHistory
         var values = root.Element(ns + "EventData")?.Elements(ns + "Data").ToList();
         if (values == null || values.Count < 10) return null;
         string Data(string field, int index) => values.FirstOrDefault(v => (string?)v.Attribute("Name") == field)?.Value
-            ?? values[index].Value;
+            ?? (index < values.Count ? values[index].Value : "");
         if (!Name.Equals(Data("AppName", 0), StringComparison.OrdinalIgnoreCase) ||
             !Number(Data("ProcessId", 8), out var pid) || pid != previous.Pid ||
             !Number(Data("ProcessCreationTime", 9), out var birth) || birth != previous.Started) return null;
@@ -209,6 +268,32 @@ internal static partial class NativeCrashHistory
                 $"\nFaultingOffset={Data("FaultingOffset", 7)}\nModuleVersion={Data("ModuleVersion", 4)}";
         if (!token.IsCancellationRequested && ReadRuntimeError(previous, date, token) is { } detail)
             message = detail + "\n\n" + message;
-        return new Fault(at, exception, module, offset, previous.Release, message, previous.Architecture);
+        uint? fastFail = null;
+        if (exception == FastFailCode && Guid.TryParse(Data("IntegratorReportId", 12), out var reportId))
+        {
+            fastFail = ReadFastFailParameter(reportId, module, offset, token);
+            if (fastFail.HasValue) message = $"WER BEX P9=0x{fastFail.Value:X8}\n\n" + message;
+        }
+        int memory = 0;
+        CrashReports.Step[] trail = [];
+        Panic? panic = null;
+        if (previous.Context is { } context && context.AtMs >= previous.Bound * 1000 &&
+            context.AtMs <= date.ToUnixTimeMilliseconds())
+        {
+            long elapsed = date.ToUnixTimeMilliseconds() - context.AtMs;
+            trail = context.Trail.Select(step => new CrashReports.Step(step.name,
+                Math.Clamp(step.ago + elapsed, 0, 315360000000L))).ToArray();
+            if (elapsed <= 60000) memory = context.Memory;
+            if (elapsed <= 10000 && exception == FastFailCode && (fastFail is null or FatalAppExit) &&
+                context.Panic is { } prior && offset.Length > 0 &&
+                module.Equals("ucrtbase.dll", StringComparison.OrdinalIgnoreCase))
+            {
+                panic = prior;
+                message = $"FFmpeg AV_LOG_PANIC {prior.Location} (-{elapsed} ms)\nWindows: {module}+0x{offset}\n\n" + message;
+            }
+        }
+        long uptime = (date.UtcDateTime.ToFileTimeUtc() - previous.Started) / TimeSpan.TicksPerMillisecond;
+        return new Fault(at, exception, module, offset, previous.Release, message, previous.Architecture,
+            previous.Build, previous.Runtime, Math.Clamp(uptime, 0, 315360000000L), memory, trail, panic);
     }
 }

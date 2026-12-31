@@ -101,6 +101,7 @@ public sealed partial class RemoteSessionWindow : Window
         byte btn = PressedButtonOf(pt.Properties.PointerUpdateKind);
         if (btn != 0)
         {
+            UseDeferredModifiers(remote: true, pointer: true);
             NativeMethods.Osmium_ClientSendMouseButton(_clientHandle, btn, 1);
             VideoInputSurface.CapturePointer(e.Pointer);
         }
@@ -196,7 +197,11 @@ public sealed partial class RemoteSessionWindow : Window
             if (_openFlyoutCount == 0 && TryComputeNormalizedVideoCoords(pt.Position, out float nx, out float ny))
             {
                 SendAbsoluteMouseImmediate(nx, ny, force: true);
-                if (pressed != 0) NativeMethods.Osmium_ClientSendMouseButton(_clientHandle, pressed, 1);
+                if (pressed != 0)
+                {
+                    UseDeferredModifiers(remote: true, pointer: true);
+                    NativeMethods.Osmium_ClientSendMouseButton(_clientHandle, pressed, 1);
+                }
             }
             if (released != 0) NativeMethods.Osmium_ClientSendMouseButton(_clientHandle, released, 0);
             return;
@@ -251,6 +256,7 @@ public sealed partial class RemoteSessionWindow : Window
             : deltaY;
         if (deltaX != 0 || adjY != 0)
         {
+            UseDeferredModifiers(remote: true, pointer: true);
             NativeMethods.Osmium_ClientSendMouseWheel(_clientHandle, deltaX, adjY);
         }
     }
@@ -262,7 +268,8 @@ public sealed partial class RemoteSessionWindow : Window
         return focused is TextBox or PasswordBox or RichEditBox;
     }
 
-    private bool IsControlDown() => _keyboardHook?.IsControlDown == true || GetAsyncKeyState(0x11) < 0;
+    private bool IsControlDown() => _shortcutPolicy.Rules.Ctrl != ShortcutDestination.Local &&
+        (_keyboardHook?.IsControlDown == true || GetAsyncKeyState(0x11) < 0);
 
     private bool ExecuteSessionShortcut(VirtualKey key)
     {
@@ -337,7 +344,7 @@ public sealed partial class RemoteSessionWindow : Window
             _hoveredOsd = null;
             if (_pinStage == LockPinStage.Preparing) _pinStage = LockPinStage.Done;
             ReleaseCursorCapture(manualPause: false);
-            SyncSessionKeyboardCapture();
+            StopSessionKeyboardCapture();
             ReleaseHeldRemoteInput(includeKeys: false);
         }
         else

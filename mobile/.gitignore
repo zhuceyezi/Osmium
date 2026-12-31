@@ -31,3 +31,6 @@ app.*.map.json
 
 /test/*
 !/test/*_test.dart
+
+/test/session_recovery_test.dart
+/test/signaling_client_test.dart
