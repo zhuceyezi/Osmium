@@ -62,9 +62,26 @@ public sealed partial class SettingsService
         if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
             throw new IOException($"Osmium Aleafy data directory is a reparse point: {path}");
 
-        var security = directory.GetAccessControl(AccessControlSections.Owner);
+        var security = directory.GetAccessControl(AccessControlSections.Owner | AccessControlSections.Access);
         if (!owner.Equals(security.GetOwner(typeof(SecurityIdentifier))))
             throw new UnauthorizedAccessException($"Osmium Aleafy data directory is not owned by the current user: {path}");
+
+        // An upgrade can leave an existing profile readable but unable to save its identity.
+        if (!forManagement)
+        {
+            const InheritanceFlags children = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+            bool hasProfileAccess = security.GetAccessRules(true, true, typeof(SecurityIdentifier))
+                .OfType<FileSystemAccessRule>()
+                .Any(rule => owner.Equals(rule.IdentityReference) && rule.AccessControlType == AccessControlType.Allow &&
+                    rule.PropagationFlags == PropagationFlags.None && rule.InheritanceFlags == children &&
+                    (rule.FileSystemRights & FileSystemRights.Modify) == FileSystemRights.Modify);
+            if (!hasProfileAccess)
+            {
+                security.AddAccessRule(new FileSystemAccessRule(owner, FileSystemRights.Modify,
+                    children, PropagationFlags.None, AccessControlType.Allow));
+                directory.SetAccessControl(security);
+            }
+        }
 
         return directory;
     }
